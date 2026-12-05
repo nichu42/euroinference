@@ -143,30 +143,36 @@ function buildPage({ title, effectiveDate, body }) {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="How EuroInference normalizes provider prices, computes workload costs, and models prompt-caching economics for European LLM providers.">
+  <meta name="description" content="How EuroInference normalizes European LLM provider prices, workload costs and prompt-caching economics — input/output rates, Quality and EUR Value.">
   <title>${escapedTitle} | EuroInference</title>
   <link rel="canonical" href="https://euroinference.eu/methodology.html">
   <meta name="author" content="nichu42">
-  <meta name="robots" content="index, follow">
+  <meta name="robots" content="index, follow, max-image-preview:large">
   <meta name="color-scheme" content="dark light">
   <meta name="theme-color" content="#0b1020" media="(prefers-color-scheme: dark)">
   <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="application-name" content="EuroInference">
   <meta property="og:title" content="${escapedTitle} | EuroInference">
   <meta property="og:description" content="${escapedTitle} — how EuroInference normalizes prices, computes workload costs, and models prompt-caching.">
   <meta property="og:url" content="https://euroinference.eu/methodology.html">
   <meta property="og:type" content="article">
   <meta property="og:site_name" content="EuroInference">
-  <meta property="og:image" content="https://euroinference.eu/assets/logo_250px.webp">
-  <meta property="og:image:alt" content="EuroInference logo">
+  <meta property="og:image" content="https://euroinference.eu/assets/social-preview.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:alt" content="EuroInference – compare LLM prices across European AI providers">
   <meta property="og:locale" content="en">
-  <meta name="twitter:card" content="summary">
+  <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="${escapedTitle} | EuroInference">
   <meta name="twitter:description" content="${escapedTitle} — EuroInference methodology.">
-  <meta name="twitter:image" content="https://euroinference.eu/assets/logo_250px.webp">
-  <meta name="twitter:image:alt" content="EuroInference logo">
+  <meta name="twitter:image" content="https://euroinference.eu/assets/social-preview.png">
+  <meta name="twitter:image:alt" content="EuroInference – compare LLM prices across European AI providers">
+  <link rel="icon" type="image/x-icon" href="favicon.ico">
   <link rel="icon" type="image/webp" href="assets/logo_100px.webp">
   <link rel="apple-touch-icon" href="assets/logo_250px.webp">
-  <link rel="stylesheet" href="styles.css?v=20260838">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="styles.css?v=20261205">
   <script>
     const savedTheme = localStorage.getItem('euroinference-theme');
     document.documentElement.dataset.theme = savedTheme || (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
@@ -181,6 +187,9 @@ function buildPage({ title, effectiveDate, body }) {
         "about": "Cost & Caching Methodology for EuroInference",
         "inLanguage": "en",
         "isPartOf": { "@type": "WebSite", "name": "EuroInference", "url": "https://euroinference.eu/" },
+        "author": { "@type": "Organization", "name": "EuroInference", "url": "https://euroinference.eu/" },
+        "publisher": { "@type": "Organization", "name": "EuroInference", "url": "https://euroinference.eu/", "logo": "https://euroinference.eu/assets/logo_1000px.webp" },
+        "mainEntityOfPage": "https://euroinference.eu/methodology.html",
         "license": "https://github.com/nichu42/euroinference/blob/main/LICENSE"
       },
       {

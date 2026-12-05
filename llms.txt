@@ -1,0 +1,29 @@
+# EuroInference
+
+> Compare LLM prices, context windows, quality scores, and GDPR data-sovereignty across European AI providers. Open-source, non-commercial, no tracking, updated twice daily.
+
+## Live dashboard
+
+- [EuroInference dashboard](https://euroinference.eu/): filter by model, creator, provider, context, release date, price, and caching support; sort by Value, Quality, context, and workload cost.
+
+## Docs
+
+- [Cost & Caching Methodology](https://euroinference.eu/methodology.html): price normalization, workload cost formula, prompt-caching model, Quality and EUR Value definitions, sovereignty badges.
+- [Credits](https://euroinference.eu/credits.html): data sources (models.dev, models.deggo.fyi, Frankfurter ECB rates), fonts, artwork.
+- [Privacy / Impressum](https://euroinference.eu/privacy.html): legal notice, GDPR policy, hosting by Deploybase in the EU, no analytics or tracking.
+
+## Providers compared
+
+Cortecs, Eden AI, EURouter, GreenPT, Mammouth AI, Mistral AI, Mistral AI Regional, Opper AI, Requesty AI. OpenRouter appears only as a greyed-out non-EU reference for price comparison.
+
+## Data notes
+
+- Prices are net estimates per 1M tokens excluding VAT/surcharges, converted with periodic ECB reference rates — not real-time spot rates.
+- Only published cache rates reduce workload estimates; unknown support stays visible and is never treated as free.
+- EUR Value = Quality × affordabilityEU over the cheapest EU offer's blended list price (input + output) / 2.
+- EU-Sovereign = EU jurisdiction + EU hosting on a non-US operator + EU inference on non-US infrastructure + European or open-weights model on non-US EU infrastructure. Omitted facts stay unknown.
+- Always verify live rates, limits, and terms with the provider before deployment.
+
+## Source
+
+- [GitHub repository](https://github.com/nichu42/euroinference) (AGPL-3.0)

@@ -23,6 +23,7 @@ node scripts/update_data.js
 node scripts/build_credits.js
 node scripts/build_methodology.js
 node scripts/build_privacy.js
+node scripts/build_sitemap.js
 node --test scripts/
 node scripts/validate_config.js
 node scripts/check_invariants.js
@@ -105,6 +106,17 @@ Update these files instead of hardcoding provider-specific aliases in executable
 - `appendChunk` yields via `performance.now()>8ms` → `setTimeout+rAF` to keep main thread responsive.
 - Slugs are single-line `white-space:nowrap` + `text-overflow:ellipsis` (`app.js:1584`, `app.js:1648`) — copy via button (`navigator.clipboard.writeText`) shows full `rawModelId`.
 - EU pin: when `inference==eu` requires special slug (`@eu`, `@regional`), `unify.js:778` keeps EU survivor only and `app.js:1584` shows full `rawModelId` with `(EU pin required)` hint so sovereignty badge below is truthful.
+
+## SEO Policy
+
+- `index.html` head is hand-maintained (no builder): title ≤ ~65 chars, meta description 140–155 chars, canonical, `robots` with `max-image-preview:large`, OG/Twitter `summary_large_image` with `assets/social-preview.png` (1200×630 PNG) + width/height/type, `favicon.ico` + webp icon + apple-touch + `manifest.webmanifest`. Keep social title/description in sync with the head. The Organization/Article `logo` stays `assets/logo_1000px.webp` (org logo ≠ share card).
+- `index.html` JSON-LD `@graph` = WebSite + WebApplication + Organization (`#organization`, 1000px logo, sameAs GitHub) + FAQPage. FAQPage questions must exactly match the visible `.seo-faq` `<details>` summaries — update both together.
+- Crawlable body (the dashboard table is JS-rendered, so crawlers only see this): `.seo-intro` (H2 + provider list + methodology/credits/privacy links) + `.seo-faq` (5 `<details>`) + `<noscript>` fallback; new top-level sections carry `data-theme-step`. The provider list (Cortecs, Eden AI, EURouter, GreenPT, Mammouth AI, Mistral AI + Regional, Opper AI, Requesty AI; OpenRouter as non-EU reference) must stay in sync with `config/providers.json` + `config/benchmark.json` — update `index.html` intro/FAQ/JSON-LD and `llms.txt` together when providers change.
+- `.seo-*`/`.visually-hidden` styles use theme variables only (no hex), same rule as the Theme policy.
+- CSS cache-buster `styles.css?v=YYYYMMDD` is hardcoded in `index.html`, `404.html`, and `scripts/build_{credits,methodology,privacy}.js` — bump all five together after any `styles.css` change, then regenerate the three docs.
+- Builder head template (all three `build_*.js`): per-page 140–155-char description, OG/Twitter share card `assets/social-preview.png` + dimensions, `summary_large_image`, favicon.ico + manifest, Article `author`/`publisher` Organization + `mainEntityOfPage`. After template edits regenerate via the three build scripts; `Validate` fails on out-of-sync html. The auto-update workflow commits `credits/methodology/privacy.html` + `sitemap.xml` only — `index.html` / `404.html` / `llms.txt` / `manifest.webmanifest` ship via normal PRs.
+- Static SEO files: `404.html` (branded, `noindex`, never in sitemap), `assets/social-preview.png` (checked-in 1200×630 share card — regenerate only on rebrand: python3 + Pillow + system Noto Sans over `assets/logo_1000px.webp`, dark navy `#0b1020` + EU-yellow accents), `llms.txt` (absolute URLs, keep docs links + provider list current), `manifest.webmanifest` (description mirrors the meta description; icons 100/250/500/1000), `sitemap.xml` via `node scripts/build_sitemap.js` (4 content pages only — never add `404.html`), `robots.txt` minimal (`Allow: /` + sitemap line).
+- `scripts/serve.js`: keep `MIME_TYPES` in sync when adding new static extensions (`.txt` / `.xml` / `.webmanifest` present); missing paths fall back to `404.html` with 404 status.
 
 ## Verification Notes
 

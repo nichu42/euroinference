@@ -10,6 +10,9 @@ const MIME_TYPES = {
   '.css': 'text/css; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json',
+  '.xml': 'application/xml; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -43,8 +46,20 @@ const server = http.createServer((req, res) => {
 
     fs.stat(filePath, (err, stats) => {
       if (err || !stats.isFile()) {
-        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-        res.end(`404 Not Found: ${reqPath}`);
+        const notFoundPath = path.join(ROOT_DIR, '404.html');
+        fs.stat(notFoundPath, (nfErr, nfStats) => {
+          if (!nfErr && nfStats.isFile()) {
+            res.writeHead(404, {
+              'Content-Type': 'text/html; charset=utf-8',
+              'Cache-Control': 'no-cache, no-store, must-revalidate',
+              'Content-Length': nfStats.size
+            });
+            fs.createReadStream(notFoundPath).pipe(res);
+            return;
+          }
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end(`404 Not Found: ${reqPath}`);
+        });
         return;
       }
 
