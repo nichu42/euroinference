@@ -34,10 +34,16 @@ on:
 
 permissions:
   contents: write
+  issues: write
+
+concurrency:
+  group: update-cache
+  cancel-in-progress: false
 
 jobs:
   update-cache:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     # Skip when this push is the bot's own auto-update commit, to avoid re-triggering in a loop.
     if: ${{ !(github.event_name == 'push' && github.event.head_commit.message == 'Auto-update model data and exchange rates [skip ci]') }}
     steps:
@@ -65,17 +71,38 @@ jobs:
           node --check app.js
           node --check unify.js
           node --check scripts/update_data.js
+          node --check scripts/update_data.test.js
+          node --check scripts/validate_config.js
+          node --check scripts/check_invariants.js
+          node --check scripts/check_freshness.js
+          node --check scripts/check_links.js
           node --check scripts/build_credits.js
           node --check scripts/build_methodology.js
           node --check scripts/build_privacy.js
           node --check scripts/build_sitemap.js
+          node --check scripts/serve.js
           node --check data.js
           git diff --check
 
+      - name: Config schema
+        run: node scripts/validate_config.js
+
+      - name: Unit tests
+        run: node --test scripts/
+
       - name: Run Cache Update Script
+        # Network refresh runs outside PRs only: forks lack MISTRAL_API_KEY and
+        # the hermetic Validate workflow covers PRs. Schedules and main pushes
+        # still exercise the full pipeline.
+        if: github.event_name != 'pull_request'
         env:
           MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
         run: node scripts/update_data.js
+
+      - name: Snapshot invariants
+        # Gate before commit: a bad scrape must never land on main.
+        if: github.event_name != 'pull_request'
+        run: node scripts/check_invariants.js
 
       - name: Build md -> html docs
         run: |
@@ -93,3 +120,65 @@ jobs:
           # Commit only if there are changes to prevent empty commits
           git diff --quiet && git diff --staged --quiet || git commit -m "Auto-update model data and exchange rates [skip ci]"
           git push
+
+  report-failure:
+    # Auto-open (or comment on) an issue when the refresh fails hard, so a
+    # broken provider scraper never sits silently stale. Dropped-provider
+    # data per the provider policy still resolves through the banner, not here.
+    needs: update-cache
+    if: failure() && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update failure issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          LABEL="auto-update-failure"
+          gh label create --repo "$REPO" "$LABEL" --description "Automated data-refresh failures" --color "d73a4a" 2>/dev/null || true
+          EXISTING=$(gh issue list --repo "$REPO" --label "$LABEL" --state open --json number --jq '.[0].number // empty')
+          BODY="The scheduled **Update Model Data Cache** run failed: $RUN_URL
+
+          Likely causes, in order:
+          - A provider endpoint changed shape or is unreachable (see the updater log for which fetch threw)
+          - MISTRAL_API_KEY expired or revoked (Mistral fetch is the only authenticated source)
+          - models.dev / deggo response shape changed (quality fields, catalog meta)
+          - Config drift: check the updater warnings for registry/alias orphans
+
+          The site keeps serving the last committed snapshot until this is fixed.
+          Per the provider policy, a failed provider refresh drops that provider's
+          data rather than preserving it — the board banner names the gap."
+          if [ -n "$EXISTING" ]; then
+            echo "auto-update-failure issue #$EXISTING already open; not commenting again."
+          else
+            gh issue create --repo "$REPO" \
+              --title "Model data auto-update is failing" \
+              --label "$LABEL" \
+              --body "$BODY"
+          fi
+
+  close-on-recovery:
+    # Close the loop: when a refresh succeeds again, close the failure issue.
+    needs: update-cache
+    if: success() && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Close recovered failure issues
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          LABEL="auto-update-failure"
+          for N in $(gh issue list --repo "$REPO" --label "$LABEL" --state open --json number --jq '.[].number'); do
+            gh issue comment --repo "$REPO" "$N" --body "Recovered: $RUN_URL"
+            gh issue close --repo "$REPO" "$N" --reason completed
+          done
+          echo "recovery check done"

@@ -32,9 +32,6 @@ EuroInference is a static, browser-based comparison dashboard for people evaluat
 - [Highlights](#highlights)
 - [Live dashboard](#live-dashboard)
 - [How the comparison works](#how-the-comparison-works)
-- [Run locally](#run-locally)
-- [Refresh provider data](#refresh-provider-data)
-- [Configuration](#configuration)
 - [Contributing](#contributing)
 - [Privacy and security](#privacy-and-security)
 - [Credits and license](#credits-and-license)
@@ -85,108 +82,13 @@ The updater currently collects:
 | Mistral AI | Authenticated model catalog plus public USD/EUR pricing pages |
 | OpenRouter | Non-EU reference offers for the detail modal comparison only (excluded from rankings) |
 
-Provider data is intentionally normalized for comparison. Model names, creator labels, token prices, currencies, context sizes, and capabilities do not necessarily use identical source fields or definitions. Missing or unknown values should be treated as unknown, not as a guarantee that a provider does not support a feature.
-
-## Run locally
-
-Requirements:
-
-- Node.js 18 or newer
-- PowerShell on Windows when using `start.ps1`
-
-Start the local server and refresh provider data:
-
-```powershell
-.\start.ps1
-```
-
-Start with the checked-in cache and skip network updates:
-
-```powershell
-.\start.ps1 -SkipUpdate
-```
-
-Choose another port:
-
-```powershell
-.\start.ps1 -SkipUpdate -Port 9090
-```
-
-The default URL is `http://localhost:8080/`. The launcher opens the URL and starts the small Node.js static server in `scripts/serve.js`.
-
-## Refresh provider data
-
-Run the updater directly when changing provider mappings or refreshing the generated cache:
-
-```powershell
-node scripts/update_data.js
-```
-
-The updater retries temporary failures, validates provider response shapes, records per-source status in `UPDATE_STATUS`, and writes the generated output to `data.js`. Do not edit `data.js` by hand; update the source logic or dictionaries instead.
-
-Mistral's authenticated catalog requires `MISTRAL_API_KEY`. For local work, place it in a gitignored root `.env` file:
-
-```text
-MISTRAL_API_KEY=your-key-here
-```
-
-The GitHub Actions workflow runs on relevant changes, twice daily, and on manual dispatch. It reads `MISTRAL_API_KEY` from the repository secret and commits generated data changes when the output changes. Never commit `.env`, API keys, or provider credentials.
-
-## Configuration
-
-Contributor-maintained model dictionaries live in [`config/`](config/):
-
-- [`models.json`](config/models.json) is the model registry — `models` with per-model `display_name`/`creator`/`aliases`/`providers` (single format, `-latest` via `models.dev`).
-- [`creators.json`](config/creators.json) — creator alias → pretty (`"z.ai": "Zhipu AI"`).
-- [`providers.json`](config/providers.json) — provider id → pretty badge (`"mammouth": "Mammouth AI"`).
-- [`mistral_pricing.json`](config/mistral_pricing.json) contains only Mistral pricing-page aliases and excluded product categories (OCR/embed/moderation).
-- [`benchmark.json`](config/benchmark.json) defines the non-EU reference provider shown in the detail modal (OpenRouter) and its excluded product suffixes (`:free`, `:batch`).
-- [`sovereignty.json`](config/sovereignty.json) holds per-provider jurisdiction, retention, training, **hosting vs inference** region, and routing facts (source-linked; omitted = unknown, never fabricated). `hosting` = gateway/control plane, `processing_region` = model inference; `EU-Sovereign` = `jurisdiction EU` + `hosting EU` non-US + `inference EU` non-US + `(European model || open-weights)` on non-US infra.
-- [`config/README.md`](config/README.md) documents the schema and contribution conventions.
-
-Prefer a narrow, explicit alias over a broad rule that could merge unrelated model families.
-
-## Validation
-
-Run the existing syntax and JSON/whitespace checks after changes:
-
-```powershell
-node --check app.js
-node --check unify.js
-node --check scripts/update_data.js
-node --check scripts/build_credits.js
-node --check scripts/build_methodology.js
-node --check scripts/build_privacy.js
-node --check data.js
-git diff --check
-# JSON validity (also in pre-commit + CI on every PR)
-node -e "JSON.parse(require('fs').readFileSync('config/models.json','utf8'))"
-node -e "JSON.parse(require('fs').readFileSync('config/mistral_pricing.json','utf8'))"
-```
-
-A `pre-commit` hook runs the same checks (`scripts/hooks/pre-commit` — JS + `config/*.json` + staged `*.json` + `git diff --check`). Enable it once:
-
-```powershell
-git config core.hooksPath scripts/hooks
-```
-
-If you change provider data or normalization rules, also run `node scripts/update_data.js` with the appropriate local credentials and inspect the generated diff.
-
-If you change pricing or caching logic, regenerate the methodology page and verify the worked examples against the app:
-
-```powershell
-node scripts/build_methodology.js
-```
-
-If you change credits, regenerate it:
-
-```powershell
-node scripts/build_credits.js
-```
+Provider data is intentionally normalized for comparison. Model names, creator labels, token prices, currencies, context sizes, and capabilities do not necessarily use identical source fields or definitions. Missing or unknown values should be treated as unknown, not as a guarantee that a provider does not support a feature. The generated `data.js` cache is refreshed twice daily.
 
 ## Contributing
 
 Bug reports, documentation improvements, configuration fixes, and focused code changes are welcome. Please read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) first.
+
+Contributor setup, commands, checks, and CI behavior live in [`AGENTS.md`](AGENTS.md); the config schema is documented in [`config/README.md`](config/README.md).
 
 - [Report a bug](https://github.com/nichu42/euroinference/issues/new?template=bug_report.md)
 - [Request a feature](https://github.com/nichu42/euroinference/issues/new?template=feature_request.md)
@@ -201,13 +103,9 @@ The dashboard has no account system, analytics, advertising, telemetry, or appli
 - [`PRIVACY.md`](PRIVACY.md) contains the legal notice and privacy policy; the same policy is available in the hosted [`privacy.html`](privacy.html) page.
 - [`SECURITY.md`](SECURITY.md) explains coordinated vulnerability reporting.
 
-`privacy.html` is generated from `PRIVACY.md`:
+`privacy.html` is generated from `PRIVACY.md` (build commands: [`AGENTS.md`](AGENTS.md)).
 
-```powershell
-node scripts/build_privacy.js
-```
-
-The [Cost & Caching Methodology](METHODOLOGY.md) documents every price and cache calculation, the per-provider data mapping, fallback rules for missing cache rates, and the calibration of the default caching assumptions. The hosted page is [`methodology.html`](methodology.html), generated from `METHODOLOGY.md` via `scripts/build_methodology.js`.
+The [Cost & Caching Methodology](METHODOLOGY.md) documents every price and cache calculation, the per-provider data mapping, fallback rules for missing cache rates, and the calibration of the default caching assumptions. The hosted page is [`methodology.html`](methodology.html), generated from `METHODOLOGY.md`.
 
 ## Credits and license
 

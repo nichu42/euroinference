@@ -1,0 +1,12 @@
+version: 2
+updates:
+  # Only dependency surface in this repo: the pinned GitHub Actions.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    labels:
+      - "dependencies"
+    commit-message:
+      prefix: "chore"

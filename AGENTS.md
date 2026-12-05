@@ -1,12 +1,14 @@
-# Local Agent Notes
+# Agent Notes
 
-This file is intentionally gitignored. It contains local workflow notes for coding agents and should not be treated as project policy.
+Tracked contributor and coding-agent working notes for this repo. Complements [`CONTRIBUTING.md`](CONTRIBUTING.md) (contribution process and PR checklist) and [`config/README.md`](config/README.md) (config schema). The public [`README.md`](README.md) stays user-facing; dev-only mechanics live here.
 
 ## Working Rules
 
 - Inspect the existing code before editing.
 - Preserve unrelated user changes in the worktree.
 - Use `apply_patch` for manual edits.
+- Do not edit `data.js` by hand; update the source logic (`scripts/update_data.js`, `unify.js`) or dictionaries (`config/`) instead.
+- Enable the pre-commit hook once: `git config core.hooksPath scripts/hooks` (JS + `config/*.json` + staged `*.json` + `git diff --check`).
 - Keep generated `data.js` changes separate from source/config changes when reviewing diffs.
 - Before pushing, compare the generated timestamp in local `data.js` with `origin/main:data.js`; keep the newer version and discard the older one. Resolve this before staging other changes.
 - CI auto-update commits land on `main` frequently (data.js-only). Fetch and rebase onto `origin/main` before pushing; expect the push to trigger a fresh data regeneration.
@@ -21,6 +23,11 @@ node scripts/update_data.js
 node scripts/build_credits.js
 node scripts/build_methodology.js
 node scripts/build_privacy.js
+node --test scripts/
+node scripts/validate_config.js
+node scripts/check_invariants.js
+node scripts/check_freshness.js
+node scripts/check_links.js
 node --check app.js
 node --check unify.js
 node --check scripts/update_data.js
@@ -31,6 +38,24 @@ node -e "JSON.parse(require('fs').readFileSync('config/models.json','utf8'))"
 
 For local Mistral API inspection, place `MISTRAL_API_KEY` in the gitignored root `.env`. Never print the key or commit `.env`.
 
+### Run locally
+
+```powershell
+.\start.ps1                     # refresh data + rebuild docs + serve on :8080 (opens browser)
+.\start.ps1 -SkipUpdate         # serve the checked-in cache, no network refresh
+.\start.ps1 -SkipUpdate -Port 9090
+```
+
+The launcher runs the updater (needs `MISTRAL_API_KEY` in `.env` for the Mistral catalog), rebuilds `credits/methodology/privacy.html`, then serves via `scripts/serve.js` (default `http://localhost:8080/`, override with `PORT`).
+
+## CI Workflows
+
+- `Validate` (every PR): hermetic — syntax, config schema, unit tests, invariants on committed data, generated docs in sync, no secret values, serve smoke test.
+- `Update Model Data Cache` (2× daily, dispatch, config pushes): full refresh, then the invariant gate runs *before* commit so a bad scrape never lands on main. Opens `auto-update-failure` on hard failure (once, no repeat comments), closes on recovery. The network refresh is skipped on PRs (forks lack the key) — `Validate` covers those.
+- `Link and freshness maintenance` (daily): `broken-link` / `data-stale` issues, opened once and closed on recovery.
+- All jobs carry `timeout-minutes` so a hung fetch cannot burn runner minutes silently.
+- A failed provider refresh drops that provider's data per policy (never preserved stale) — the board banner names the gap via `UPDATE_STATUS`.
+
 ## Data Configuration
 
 Contributor-editable dictionaries are in `config/`:
@@ -39,9 +64,10 @@ Contributor-editable dictionaries are in `config/`:
 - `creators.json` — creator alias → pretty (global, substring match, sorted A–Z).
 - `providers.json` — provider id → pretty badge (sorted A–Z).
 - `mistral_pricing.json` (renamed from `mistral_models.json`) contains only Mistral pricing-page quirks: `aliases`/`api_aliases` + `excluded_prefixes` for OCR/embed/moderation products.
+- `benchmark.json` — non-EU reference provider(s) for the detail modal (OpenRouter) plus excluded product suffixes (`:free`, `:batch`).
 - `README.md` documents the JSON schema and contribution conventions.
 
-Update these files instead of hardcoding provider-specific aliases in executable code.
+Update these files instead of hardcoding provider-specific aliases in executable code. Prefer a narrow, explicit alias over a broad rule that could merge unrelated model families.
 
 ## Provider Policy
 
@@ -85,3 +111,4 @@ Update these files instead of hardcoding provider-specific aliases in executable
 - Pricing/caching logic can be verified headlessly: in Node, stub `document` (`readyState: 'loading'`, `getElementById` → null, `querySelectorAll` → []) and `window`/`localStorage`, then `require` unify.js as global `EuroUnify`, eval `data.js` + `app.js` together, call `loadExchangeRate()` / `fetchModels()` and assert getter outputs against the worked examples in `METHODOLOGY.md`. Grouping/unification runs at generation time (updater + unify.js) — there is no browser-side `processAndUnifyModels` anymore.
 - Stress-test getter changes across all unified models × {cache math on/off} × {caching filter on/off} × {EUR/USD} — this combination matrix caught nothing less, and everything since.
 - After updater changes, check generated coverage counts (models with read/write rates per provider) before and after regeneration.
+- After pricing/caching changes, regenerate `methodology.html` via `node scripts/build_methodology.js` and re-verify the worked examples against app output.

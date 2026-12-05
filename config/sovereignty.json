@@ -1,5 +1,5 @@
 {
-  "verified_date": "2026-08-28",
+  "verified_date": "2026-12-04",
   "schema_notes": "Per-provider public-policy facts. Omitted blocks are treated as unknown by the app. Sources must be public pages; details quote or paraphrase them. Per-offer API signals always take precedence over these provider-level defaults. Hosting = where the gateway/control plane runs; processing_region = where model inference runs (they differ for aggregators).",
   "providers": {
     "mammouth": {
@@ -18,7 +18,7 @@
         "default_days": 30,
         "detail": "Prompts are kept for conversation history; monitoring logs are deleted after at most 30 rolling days. Upstream model providers do not retain Mammouth prompts beyond 30 days.",
         "sources": [
-          "https://info.mammouth.ai/docs/about-privacy/",
+          "https://info.mammouth.ai/docs/privacy-with-model-providers/",
           "https://info.mammouth.ai/docs/privacy-policy/"
         ]
       },
@@ -26,7 +26,7 @@
         "uses_customer_data": false,
         "detail": "No training of models with prompts sent through Mammouth.",
         "sources": [
-          "https://info.mammouth.ai/docs/about-privacy/"
+          "https://info.mammouth.ai/docs/privacy-with-model-providers/"
         ]
       },
       "hosting": {
@@ -46,10 +46,10 @@
       },
       "routing": {
         "model": "aggregator",
-        "detail": "Aggregates multiple upstream providers (OpenAI, Anthropic, Mistral, Google, Fireworks, xAI, etc.); some require US processing. No OpenRouter is listed as sub-processor.",
+        "detail": "Aggregates multiple upstream providers (OpenAI, Anthropic, Mistral, Google, Fireworks, xAI, etc.); some require US processing. OpenRouter is used as an API routing layer (no retention or training by default; it transmits to downstream providers, which must respect the same policies).",
         "sources": [
           "https://info.mammouth.ai/docs/terms-of-service/",
-          "https://info.mammouth.ai/docs/about-privacy/"
+          "https://info.mammouth.ai/docs/privacy-with-model-providers/"
         ]
       }
     },
@@ -144,8 +144,7 @@
         "sources": [
           "https://docs.mistral.ai/inference/regional-inference",
           "https://mistral.ai/news/regional-inference-open-models-new-compute/",
-          "https://trust.mistral.ai/subprocessors",
-          "https://mistral.ai/products/aicloud/"
+          "https://trust.mistral.ai/subprocessors"
         ]
       },
       "routing": {

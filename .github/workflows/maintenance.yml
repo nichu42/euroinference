@@ -1,0 +1,88 @@
+name: Link and freshness maintenance
+
+# Daily hermetic-ish probes: snapshot age plus every source/citation URL.
+# Files one issue per problem class, closes on recovery — never spams.
+
+on:
+  schedule:
+    # Daily 06:00 UTC.
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: link-freshness-maintenance
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      links: ${{ steps.links.outcome }}
+      fresh: ${{ steps.fresh.outcome }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+
+      - name: Probe source and citation URLs
+        id: links
+        continue-on-error: true
+        run: node scripts/check_links.js
+
+      - name: Probe snapshot age
+        id: fresh
+        continue-on-error: true
+        run: node scripts/check_freshness.js --max-age-hours 36
+
+  report:
+    needs: probe
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open or close maintenance issues
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          LINKS: ${{ needs.probe.outputs.links }}
+          FRESH: ${{ needs.probe.outputs.fresh }}
+        run: |
+          manage() {
+            LABEL="$1"; TITLE="$2"; STATE="$3"; BODY="$4"
+            gh label create --repo "$REPO" "$LABEL" --description "Automated maintenance" --color "fbca04" 2>/dev/null || true
+            EXISTING=$(gh issue list --repo "$REPO" --label "$LABEL" --state open --json number --jq '.[0].number // empty')
+            if [ "$STATE" = "failure" ]; then
+              if [ -z "$EXISTING" ]; then
+                gh issue create --repo "$REPO" --title "$TITLE" --label "$LABEL" --body "$BODY"
+              else
+                echo "$LABEL issue #$EXISTING already open."
+              fi
+            elif [ "$STATE" = "success" ]; then
+              for N in $(gh issue list --repo "$REPO" --label "$LABEL" --state open --json number --jq '.[].number'); do
+                gh issue comment --repo "$REPO" "$N" --body "Recovered: $RUN_URL"
+                gh issue close --repo "$REPO" "$N" --reason completed
+              done
+            else
+              echo "$LABEL probe did not complete (outcome=$STATE); leaving issues untouched"
+            fi
+          }
+          manage "broken-link" "Referenced link check is failing" "$LINKS" \
+            "The link probe failed: $RUN_URL
+
+            See the **Probe source and citation URLs** step for which URL broke. Sovereignty citations need re-verification against the provider's current pages (keep \`verified_date\` current) before editing \`config/sovereignty.json\`."
+          manage "data-stale" "Model snapshot is stale" "$FRESH" \
+            "data.js is older than 36h: $RUN_URL
+
+            Either the scheduler stalled or refreshes are failing upstream — check the **Update Model Data Cache** runs and any open \`auto-update-failure\` issue."

@@ -1,0 +1,113 @@
+name: Validate
+
+# Fast, hermetic PR checks: no network. Catches config typos, parser
+# regressions and out-of-sync generated files before merge.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    paths:
+      - 'app.js'
+      - 'unify.js'
+      - 'index.html'
+      - 'styles.css'
+      - 'config/**'
+      - 'scripts/**'
+      - 'CREDITS.md'
+      - 'METHODOLOGY.md'
+      - 'PRIVACY.md'
+      - '.github/workflows/validate.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+
+      - name: Validate JSON
+        run: |
+          for f in config/*.json; do
+            echo "validating $f"
+            node -e "JSON.parse(require('fs').readFileSync('$f','utf8'))"
+          done
+
+      - name: Pre-commit syntax checks
+        run: |
+          node --check app.js
+          node --check unify.js
+          node --check scripts/update_data.js
+          node --check scripts/update_data.test.js
+          node --check scripts/validate_config.js
+          node --check scripts/check_invariants.js
+          node --check scripts/check_freshness.js
+          node --check scripts/check_links.js
+          node --check scripts/build_credits.js
+          node --check scripts/build_methodology.js
+          node --check scripts/build_privacy.js
+          node --check scripts/build_sitemap.js
+          node --check scripts/serve.js
+          node --check data.js
+          git diff --check
+
+      - name: Config schema
+        run: node scripts/validate_config.js
+
+      - name: Unit tests
+        run: node --test scripts/
+
+      - name: Snapshot invariants (committed data.js)
+        run: node scripts/check_invariants.js
+
+      - name: Generated docs in sync
+        # credits/methodology/privacy are content-derived. sitemap.xml stamps
+        # the build date, so it is always "newer" the day after — excluded.
+        run: |
+          node scripts/build_credits.js
+          node scripts/build_methodology.js
+          node scripts/build_privacy.js
+          git diff --exit-code -- credits.html methodology.html privacy.html \
+            || (echo "::error::generated html out of sync — run the build_* scripts"; exit 1)
+
+      - name: No secrets
+        run: |
+          # Value patterns only (workflow *references* to secrets are fine).
+          # The check itself names the patterns, so it is excluded from the scan.
+          if grep -rEni '(ghp_|gho_|github_pat_|sk-live-|sk-ant-|xox[bpas]-)' \
+            --exclude-dir=.git --exclude='*.test.js' \
+            --exclude='validate.yml' .; then
+            echo "::error::possible secret value committed"; exit 1;
+          fi
+          if grep -rEn 'auth_token.{0,20}[:=].{0,5}["'\''][A-Za-z0-9]' \
+            --include='*.js' --include='*.json' app.js unify.js scripts/ config/ data.js; then
+            echo "::error::possible secret value committed"; exit 1;
+          fi
+          echo "no secrets found"
+
+      - name: Serve smoke test
+        run: |
+          PORT=4179 node scripts/serve.js & SRV=$!
+          trap 'kill $SRV' EXIT
+          for i in $(seq 1 20); do
+            curl -sf http://localhost:4179/ >/dev/null && break
+            sleep 0.5
+          done
+          curl -sf http://localhost:4179/ | grep -q 'id="filter-creator"' || (echo "::error::board markup missing"; exit 1)
+          curl -sf http://localhost:4179/data.js | grep -q 'UNIFIED_MODELS' || (echo "::error::data.js payload missing"; exit 1)
+          if curl -sf http://localhost:4179/methodology.html | grep -q '{{'; then echo "::error::unfilled placeholder in methodology.html"; exit 1; fi
+          echo "smoke: ok"

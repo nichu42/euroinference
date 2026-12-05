@@ -711,47 +711,53 @@ const DEGGO_META = ${JSON.stringify(deggoMeta)};
   console.log('Successfully wrote data.js!');
 }
 
+function stripHtmlTags(value) {
+  let text = '';
+  let insideTag = false;
+  for (const character of String(value)) {
+    if (character === '<') {
+      insideTag = true;
+    } else if (character === '>') {
+      insideTag = false;
+    } else if (!insideTag) {
+      text += character;
+    }
+  }
+  return text;
+}
+
+function parsePricingTable(html, target) {
+  const rowPattern = /<tr[^>]*>(.*?)<\/tr>/gis;
+  for (const rowMatch of String(html || '').matchAll(rowPattern)) {
+    const cells = [...rowMatch[1].matchAll(/<td[^>]*>(.*?)<\/td>/gis)]
+      .map(match => stripHtmlTags(match[1]).replace(/&[^;]+;/g, '').trim());
+    if (cells.length < 4) continue;
+    const name = cells[0].replace(/↗/g, '').trim().toLowerCase();
+    // Empty cells must never parse as 0 (Number('') === 0): a missing price
+    // means "no usable pricing", and the row is skipped so the model is
+    // excluded from the overview instead of ranking as free.
+    const inputRaw = cells[1].replace(/[^\d.]/g, '');
+    const outputRaw = cells[3].replace(/[^\d.]/g, '');
+    if (!inputRaw || !outputRaw) continue;
+    const input = Number(inputRaw);
+    const output = Number(outputRaw);
+    if (!Number.isFinite(input) || !Number.isFinite(output)) continue;
+    // Column [2] is "Cached input" on Mistral's pricing tables. Treat it as a published
+    // rate only when the cell contains digits; "Free" or "—" placeholders yield no rate.
+    let cached = null;
+    if (/\d/.test(cells[2])) {
+      const parsedCached = Number(cells[2].replace(/[^\d.]/g, ''));
+      if (Number.isFinite(parsedCached)) cached = parsedCached;
+    }
+    target.set(name, { input, output, cached });
+  }
+}
+
 function parseMistralCatalog(pricingHtml, pricingEurHtml, modelMap, apiModels = null) {
   const prices = new Map();
   const euroPrices = new Map();
   parsePricingTable(pricingHtml, prices);
   parsePricingTable(pricingEurHtml, euroPrices);
-
-  function stripHtmlTags(value) {
-    let text = '';
-    let insideTag = false;
-    for (const character of String(value)) {
-      if (character === '<') {
-        insideTag = true;
-      } else if (character === '>') {
-        insideTag = false;
-      } else if (!insideTag) {
-        text += character;
-      }
-    }
-    return text;
-  }
-
-  function parsePricingTable(html, target) {
-    const rowPattern = /<tr[^>]*>(.*?)<\/tr>/gis;
-    for (const rowMatch of html.matchAll(rowPattern)) {
-      const cells = [...rowMatch[1].matchAll(/<td[^>]*>(.*?)<\/td>/gis)]
-        .map(match => stripHtmlTags(match[1]).replace(/&[^;]+;/g, '').trim());
-      if (cells.length < 4) continue;
-      const name = cells[0].replace(/↗/g, '').trim().toLowerCase();
-      const input = Number(cells[1].replace(/[^\d.]/g, ''));
-      const output = Number(cells[3].replace(/[^\d.]/g, ''));
-      if (!Number.isFinite(input) || !Number.isFinite(output)) continue;
-      // Column [2] is "Cached input" on Mistral's pricing tables. Treat it as a published
-      // rate only when the cell contains digits; "Free" or "—" placeholders yield no rate.
-      let cached = null;
-      if (/\d/.test(cells[2])) {
-        const parsedCached = Number(cells[2].replace(/[^\d.]/g, ''));
-        if (Number.isFinite(parsedCached)) cached = parsedCached;
-      }
-      target.set(name, { input, output, cached });
-    }
-  }
 
   for (const [name, price] of prices) {
     const euroPrice = euroPrices.get(name);
@@ -1156,4 +1162,19 @@ function pruneNested(provider, key, value) {
   return value;
 }
 
-run();
+if (require.main === module) {
+  run();
+}
+
+module.exports = {
+  stripHtmlTags,
+  parsePricingTable,
+  parseMistralCatalog,
+  sanitizePositiveNumber,
+  sanitizeCacheFields,
+  normalizeModelId,
+  applyStrictAlias,
+  resolveRegistryModelId,
+  validateModelRecords,
+  validateGeneratedModels
+};
