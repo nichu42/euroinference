@@ -24,7 +24,7 @@ node scripts/build_credits.js
 node scripts/build_methodology.js
 node scripts/build_privacy.js
 node scripts/build_sitemap.js
-node --test scripts/
+node --test "scripts/**/*.test.js"
 node scripts/validate_config.js
 node scripts/check_invariants.js
 node scripts/check_freshness.js

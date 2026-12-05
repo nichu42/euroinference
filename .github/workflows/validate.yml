@@ -69,7 +69,7 @@ jobs:
         run: node scripts/validate_config.js
 
       - name: Unit tests
-        run: node --test scripts/
+        run: node --test "scripts/**/*.test.js"
 
       - name: Snapshot invariants (committed data.js)
         run: node scripts/check_invariants.js
