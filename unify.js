@@ -186,6 +186,101 @@ function normalizeSlug(slug) {
     .trim();
 }
 
+// Separator-only identifier normalization for deggo matching: `qwen3.7-plus`
+// and `qwen3-7-plus` are the same identifier with different punctuation.
+// Unlike normalizeSlug (which also strips semantic tokens like preview or
+// instruct for cross-provider unification), this strips nothing meaningful,
+// so it can never merge distinct releases.
+function stripDeggoSeparators(value) {
+  return String(value || '').toLowerCase().replace(/[-_.]/g, '');
+}
+
+// Resolve deggo quality attribution: unified id -> { entry, matchedBy }.
+// Deliberate, not fuzzy — a missed match stays visible as unrated instead of
+// attaching a wrong score:
+//   slug       exact slug (case-insensitive) or clean-id equality
+//              (getCleanModelId both sides)
+//   normalized separator-insensitive identifier; distinct slugs collapsing to
+//              one key stay ambiguous and never match
+//   stripped   legacy token-stripping form (normalizeSlug); like normalized,
+//              distinct slugs collapsing to one key stay ambiguous and never
+//              match (previously first-wins)
+//   suffix     unique endsWith over raw deggo slugs; ambiguous matches rejected
+//   remap      config/deggo_slug_map.json routes the entry to another id
+// Pure: all inputs are parameters (browser-safe, unit-testable).
+function resolveDeggoAttribution({ unifiedIds, deggoCatalog, remap }) {
+  const ids = unifiedIds instanceof Set ? [...unifiedIds] : (unifiedIds || []);
+  const known = new Set(ids);
+  const byClean = new Map();
+  const byStripped = new Map();
+  const byAggressive = new Map();
+  const byRaw = new Map();
+  for (const e of deggoCatalog || []) {
+    if (!e || !e.slug) continue;
+    const slug = String(e.slug);
+    const raw = slug.toLowerCase();
+    if (raw && !byRaw.has(raw)) byRaw.set(raw, e);
+    const clean = getCleanModelId(slug);
+    if (clean && !byClean.has(clean)) byClean.set(clean, e);
+    const norm = clean ? stripDeggoSeparators(clean) : '';
+    if (norm) {
+      const prev = byStripped.get(norm);
+      if (prev === undefined) byStripped.set(norm, e);
+      else if (prev && prev.slug !== slug) byStripped.set(norm, null);
+    }
+    const agg = normalizeSlug(slug);
+    if (agg) {
+      const prev = byAggressive.get(agg);
+      if (prev === undefined) byAggressive.set(agg, e);
+      else if (prev && prev.slug !== slug) byAggressive.set(agg, null);
+    }
+  }
+  function find(canonicalId) {
+    if (!canonicalId || byRaw.size === 0) return null;
+    const rawHit = byRaw.get(String(canonicalId).toLowerCase());
+    if (rawHit) return { entry: rawHit, matchedBy: 'slug' };
+    const clean = getCleanModelId(canonicalId);
+    if (clean && byClean.has(clean)) return { entry: byClean.get(clean), matchedBy: 'slug' };
+    const norm = clean ? stripDeggoSeparators(clean) : '';
+    const normHit = norm ? byStripped.get(norm) : null;
+    if (normHit) return { entry: normHit, matchedBy: 'normalized' };
+    const agg = normalizeSlug(canonicalId);
+    const aggHit = agg ? byAggressive.get(agg) : null;
+    if (aggHit) return { entry: aggHit, matchedBy: 'stripped' };
+    if (!clean) return null;
+    let hit = null;
+    for (const slug of byRaw.keys()) {
+      if (slug.endsWith(clean) || clean.endsWith(slug)) {
+        if (hit) return null; // ambiguous
+        hit = slug;
+      }
+    }
+    if (!hit) return null;
+    return { entry: byRaw.get(hit), matchedBy: 'suffix' };
+  }
+  const out = new Map(); // unifiedId -> { entry, matchedBy }
+  const assign = (unifiedId, found, viaRemap) => {
+    if (!known.has(unifiedId) || out.has(unifiedId)) return;
+    out.set(unifiedId, { entry: found.entry, matchedBy: viaRemap ? 'remap' : found.matchedBy });
+  };
+  for (const id of ids) {
+    const found = find(id);
+    if (!found) continue;
+    const target = (remap && remap[found.entry.slug]) || id;
+    assign(target, found, Boolean(remap && remap[found.entry.slug]));
+  }
+  // Cover deggo entries (e.g. deepseek-v4-pro-0424) that no unified row looks up directly.
+  for (const e of deggoCatalog || []) {
+    if (!e || !e.slug) continue;
+    const target = remap && remap[String(e.slug)];
+    if (!target) continue;
+    const key = e.clean || getCleanModelId(String(e.slug));
+    const d = (key && byClean.get(key)) || byAggressive.get(normalizeSlug(String(e.slug))) || null;
+    if (d) assign(target, { entry: d, matchedBy: 'remap' });
+  }
+  return out;
+}
+
 function getGeneratedCanonicalId(rawModel) {
   const canonical = rawModel && typeof rawModel.canonical_id === 'string' && rawModel.canonical_id
     ? rawModel.canonical_id
@@ -1158,27 +1253,10 @@ function buildUnifiedModels(options) {
   }
 
   // Enrich with readable benchmarks (models.deggo.fyi) — Quality v4 (deggo) + EUR Value (EuroInference heuristic)
-  const deggoByClean = new Map();
-  if (Array.isArray(deggoCatalog)) {
-    for (const e of deggoCatalog) {
-      if (!e || !e.slug) continue;
-      const clean = e.clean || getCleanModelId(String(e.slug));
-      if (clean && !deggoByClean.has(clean)) deggoByClean.set(clean, e);
-      const slug = normalizeSlug(String(e.slug));
-      if (slug && !deggoByClean.has(slug)) deggoByClean.set(slug, e);
-    }
-  }
-  function findDeggoEntry(canonicalId) {
-    if (!canonicalId || deggoByClean.size === 0) return null;
-    const clean = getCleanModelId(canonicalId);
-    if (deggoByClean.has(clean)) return deggoByClean.get(clean);
-    const slug = normalizeSlug(canonicalId);
-    if (deggoByClean.has(slug)) return deggoByClean.get(slug);
-    for (const [k, v] of deggoByClean.entries()) {
-      if (k.endsWith(clean) || clean.endsWith(k)) return v;
-    }
-    return null;
-  }
+  // Matching is deliberate, not fuzzy: exact clean id, separator-insensitive
+  // identifier, legacy token-stripping form, unique suffix — see
+  // resolveDeggoAttribution. A missed match stays unrated; matchedBy records
+  // how each score was attached.
   // deggo stores the rating under a slug that doesn't match our canonical id for the real
   // release. Route each deggo slug to the correct unified row:
   //   deepseek-v4-flash      -> deepseek-v4-flash-0731  (deggo names it "Flash 0731")
@@ -1201,34 +1279,16 @@ function buildUnifiedModels(options) {
     } catch (e) { /* no remap available */ }
   }
   const unifiedIds = new Set(unified.map(m => m.id));
-  const deggoFor = new Map(); // unifiedId -> deggo entry (resolved, no duplicates)
-  const assignDeggo = (unifiedId, d) => {
-    if (unifiedIds.has(unifiedId) && !deggoFor.has(unifiedId)) deggoFor.set(unifiedId, d);
-  };
+  const deggoFor = resolveDeggoAttribution({ unifiedIds, deggoCatalog, remap: DEGGO_SLUG_TO_UNIFIED });
   for (const m of unified) {
-    const d = findDeggoEntry(m.id);
-    if (!d) continue;
-    assignDeggo(DEGGO_SLUG_TO_UNIFIED[d.slug] || m.id, d);
-  }
-  // Cover deggo entries (e.g. deepseek-v4-pro-0424) that no unified row looks up directly.
-  if (Array.isArray(deggoCatalog)) {
-    for (const e of deggoCatalog) {
-      if (!e || !e.slug) continue;
-      const target = DEGGO_SLUG_TO_UNIFIED[e.slug];
-      if (!target) continue;
-      const key = e.clean || getCleanModelId(String(e.slug));
-      const d = deggoByClean.get(key) || deggoByClean.get(normalizeSlug(String(e.slug))) || null;
-      if (d) assignDeggo(target, d);
-    }
-  }
-  for (const m of unified) {
-    const d = deggoFor.get(m.id);
-    if (!d) continue;
-    const qv = Number.isFinite(d.qualityValue) ? d.qualityValue : null;
+    const hit = deggoFor.get(m.id);
+    if (!hit) continue;
+    const qv = Number.isFinite(hit.entry.qualityValue) ? hit.entry.qualityValue : null;
     // Only deggo-generated Quality is persisted; Value is EU-blended (quality × affordabilityEU) computed live
     m.deggo = {
-      slug: d.slug,
+      slug: hit.entry.slug,
       qualityValue: qv,
+      matchedBy: hit.matchedBy,
     };
   }
 
@@ -1248,6 +1308,8 @@ const EuroUnify = {
   getCleanCreatorName,
   getCleanModelId,
   normalizeSlug,
+  stripDeggoSeparators,
+  resolveDeggoAttribution,
   getGeneratedCanonicalId,
   getModelCreator,
   regionBucketFromCode,

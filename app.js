@@ -1576,7 +1576,7 @@ function openModalWithSelection(modelObj) {
           <span style="color:var(--text-dark); text-transform:uppercase; font-size:0.62rem; font-weight:800; letter-spacing:0.04em;">Quality Score</span><br>
           <span style="font-family:var(--font-mono); font-size:1.45rem; font-weight:800; color:var(--text-main);">${qStr}</span><span style="font-size:0.7rem; color:var(--text-muted);"> / 100</span>
         </div>
-        <div style="font-size:0.62rem; color:var(--text-dark); text-align:right;">via <a href="https://models.deggo.fyi/" target="_blank" rel="noopener" style="color:var(--text-muted); text-decoration:underline;">models.deggo.fyi</a> · Quality v4${deggoMeta && deggoMeta.updatedAt ? ` · ${escapeHtml(deggoMeta.updatedAt.slice(0,10))}` : ''}</div>
+        <div style="font-size:0.62rem; color:var(--text-dark); text-align:right;">via <a href="https://models.deggo.fyi/" target="_blank" rel="noopener" style="color:var(--text-muted); text-decoration:underline;">models.deggo.fyi</a> · Quality v4${deggo.slug ? ` · ${escapeHtml(deggo.slug)}${deggo.matchedBy ? ` (${escapeHtml(deggo.matchedBy)})` : ''}` : ''}${deggoMeta && deggoMeta.updatedAt ? ` · ${escapeHtml(deggoMeta.updatedAt.slice(0,10))}` : ''}</div>
       </div>`;
     const valueBox = `
       <div style="padding:10px 12px; background:rgba(255,204,0,0.035); border:1px solid rgba(255,204,0,0.13); border-radius:8px; display:flex; flex-direction:column; gap:6px;">

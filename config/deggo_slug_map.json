@@ -4,6 +4,9 @@
   "deepseek-v4-pro": "deepseek-v4-pro-0813",
   "deepseek-v4-pro-0424": "deepseek-v4-pro",
   "gemini-3-5-flash-medium": "gemini-3.5-flash",
+  "gemma-3-12b-instruct": "gemma-3-12b-it",
+  "gemma-3-27b-instruct": "gemma-3-27b-it",
+  "gemma-3-4b-instruct": "gemma-3-4b-it",
   "grok-4-3-medium": "grok-4.3",
   "qwen3-8-max": "qwen3.8"
 }

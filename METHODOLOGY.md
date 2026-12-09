@@ -37,7 +37,7 @@ Per offer we show: **Priced** (rate published), **Supported, no rate**, **Not su
 
 Prices are fetched directly from the providers' own APIs twice daily from their public listings (Cortecs, EURouter, Mammouth, Mistral, etc.). Mistral `@regional` is 1.1×. Invalid rates are dropped.
 
-Quality is deggo's published Quality v4. We don't store the raw benchmark tables.
+Quality is deggo's published Quality v4. We don't store the raw benchmark tables. Matching a score to a model is deliberate, not fuzzy: exact id, separator-insensitive identifier (`qwen3.7-plus` = `qwen3-7-plus`), then a unique suffix — ambiguous matches stay unrated instead of attaching a wrong score, and `config/deggo_slug_map.json` pins the known slug mismatches. Each score records how it matched; the detail view shows the slug and method.
 
 EUR Value is our heuristic calculation: we take the cheapest EU offer *as a whole* — the offer with minimal `(in+out)/2` in EUR, input and output taken together from that same offer — and apply the affordability curve above (heuristic, not an econometric model).
 
