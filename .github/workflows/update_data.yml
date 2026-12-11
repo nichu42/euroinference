@@ -50,6 +50,12 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
+        with:
+          # Do NOT persist GITHUB_TOKEN git credentials: the persisted credential
+          # takes precedence over the App-token remote URL below, so direct pushes
+          # would authenticate as github-actions[bot] (no bypass) and fail with GH013
+          # even with a valid App token + bypass entry. Pushes use explicit token URLs.
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -144,18 +150,21 @@ jobs:
           git commit -m "Auto-update model data and exchange rates [skip ci]"
           if [ -n "${APP_TOKEN:-}" ]; then
             echo "App token present: trying direct push (bypass)"
-            git remote set-url origin "https://x-access-token:${APP_TOKEN}@github.com/${{ github.repository }}.git"
-            if git push origin HEAD:main; then
+            if git push "https://x-access-token:${APP_TOKEN}@github.com/${{ github.repository }}.git" HEAD:main; then
               echo "direct push ok — fully automatic"
               exit 0
             fi
             echo "::warning::Direct push with App token failed (check bypass list). Falling back to PR."
-            git remote set-url origin "https://github.com/${{ github.repository }}.git"
           else
             echo "::notice::APP_ID/APP_PRIVATE_KEY not configured — using PR fallback (needs human merge)."
           fi
+          # Fallback authenticates explicitly (no persisted creds, see checkout).
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git"
           BRANCH="auto-update/data-cache"
           git checkout -B "$BRANCH"
+          # Fresh checkouts lack the remote-tracking ref, so --force-with-lease
+          # fails with "stale info" — fetch first so the lease has a value.
+          git fetch origin "$BRANCH" 2>/dev/null || true
           git push --force-with-lease -u origin "$BRANCH"
           gh label create --repo "${{ github.repository }}" "auto-update" --description "Automated data-refresh PRs" --color "0e8a16" 2>/dev/null || true
           EXISTING_PR=$(gh pr list --repo "${{ github.repository }}" --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
