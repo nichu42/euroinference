@@ -52,7 +52,7 @@ The launcher runs the updater (needs `MISTRAL_API_KEY` in `.env` for the Mistral
 ## CI Workflows
 
 - `Validate` (every PR): hermetic — syntax, config schema, unit tests, invariants on committed data, generated docs in sync, no secret values, serve smoke test.
-- `Update Model Data Cache` (2× daily, dispatch, config pushes): full refresh, then the invariant gate runs *before* commit so a bad scrape never lands in the PR. Opens/updates reusable `auto-update/data-cache` PR; opens `auto-update-failure` on hard failure (once, no repeat comments), closes on recovery. The network refresh is skipped on PRs (forks lack the key) — `Validate` covers those.
+- `Update Model Data Cache` (2× daily, dispatch, config pushes): full refresh, then the invariant gate runs *before* commit so a bad scrape never lands on main/PR. Hands-off when `APP_ID` (vars) + `APP_PRIVATE_KEY` (secrets) are set and the App is in the bypass list: direct push lands, no merge needed. Otherwise opens/updates reusable `auto-update/data-cache` PR; opens `auto-update-failure` on hard failure (once, no repeat comments), closes on recovery. The network refresh is skipped on PRs (forks lack the key) — `Validate` covers those.
 - `Link and freshness maintenance` (daily): `broken-link` / `data-stale` issues, opened once and closed on recovery.
 - All jobs carry `timeout-minutes` so a hung fetch cannot burn runner minutes silently.
 - A failed provider refresh drops that provider's data per policy (never preserved stale) — the board banner names the gap via `UPDATE_STATUS`.

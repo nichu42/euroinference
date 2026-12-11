@@ -101,7 +101,7 @@ jobs:
         run: node scripts/update_data.js
 
       - name: Snapshot invariants
-        # Gate before commit: a bad scrape must never land on main.
+        # Gate before commit: a bad scrape must never land on main/PR.
         if: github.event_name != 'pull_request'
         run: node scripts/check_invariants.js
 
@@ -112,13 +112,26 @@ jobs:
           node scripts/build_privacy.js
           node scripts/build_sitemap.js
 
-      - name: Commit to update branch and open PR
-        # Permanent PR flow: main is protected (PRs required), so the updater
-        # never pushes to main directly. Twice-daily runs update one reusable
-        # PR (auto-update/data-cache) instead of spamming.
+      - name: Mint App token for bypass push
+        # Fully hands-off when configured: GitHub App in the bypass list can
+        # push past the PR requirement. GITHUB_TOKEN can never bypass.
+        # Missing vars/secrets => step fails soft, PR fallback below handles it.
+        id: app-token
+        if: github.event_name != 'pull_request'
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ vars.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+        continue-on-error: true
+
+      - name: Push direct with App bypass or open PR fallback
+        # Hands-off when APP_ID + APP_PRIVATE_KEY are set and the App is in the
+        # bypass list: direct push lands, no human merge. Otherwise reusable
+        # PR (auto-update/data-cache) keeps protection intact.
         if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APP_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -129,6 +142,18 @@ jobs:
             exit 0
           fi
           git commit -m "Auto-update model data and exchange rates [skip ci]"
+          if [ -n "${APP_TOKEN:-}" ]; then
+            echo "App token present: trying direct push (bypass)"
+            git remote set-url origin "https://x-access-token:${APP_TOKEN}@github.com/${{ github.repository }}.git"
+            if git push origin HEAD:main; then
+              echo "direct push ok — fully automatic"
+              exit 0
+            fi
+            echo "::warning::Direct push with App token failed (check bypass list). Falling back to PR."
+            git remote set-url origin "https://github.com/${{ github.repository }}.git"
+          else
+            echo "::notice::APP_ID/APP_PRIVATE_KEY not configured — using PR fallback (needs human merge)."
+          fi
           BRANCH="auto-update/data-cache"
           git checkout -B "$BRANCH"
           git push --force-with-lease -u origin "$BRANCH"
@@ -139,7 +164,7 @@ jobs:
             gh pr comment --repo "${{ github.repository }}" "$EXISTING_PR" --body "Refreshed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" || true
             exit 0
           fi
-          BODY="Automated data refresh (permanent PR flow — main is protected, so the updater opens a PR instead of pushing directly).
+          BODY="Automated data refresh (main is protected — App bypass missing or failed, so this PR fallback carries the snapshot).
 
           - Updates \`data.js\` snapshot + regenerated docs.
           - Merge when Validate is green to restore the twice-daily cache.
