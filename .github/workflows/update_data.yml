@@ -112,11 +112,13 @@ jobs:
           node scripts/build_privacy.js
           node scripts/build_sitemap.js
 
-      - name: Commit and Push Changes
+      - name: Commit to update branch and open PR
+        # Permanent PR flow: main is protected (PRs required), so the updater
+        # never pushes to main directly. Twice-daily runs update one reusable
+        # PR (auto-update/data-cache) instead of spamming.
         if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          AUTO_UPDATE_PAT: ${{ secrets.AUTO_UPDATE_PAT }}
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -127,40 +129,26 @@ jobs:
             exit 0
           fi
           git commit -m "Auto-update model data and exchange rates [skip ci]"
-          # Prefer direct push (project policy: auto-update lands on main).
-          # If an admin PAT is configured as AUTO_UPDATE_PAT, use it so the
-          # bot can bypass the human PR requirement (enforce_admins=false
-          # lets admins push through; GITHUB_TOKEN cannot).
-          if [ -n "${AUTO_UPDATE_PAT:-}" ]; then
-            echo "AUTO_UPDATE_PAT present: pushing with bypass credentials"
-            git remote set-url origin "https://x-access-token:${AUTO_UPDATE_PAT}@github.com/${{ github.repository }}.git"
-          fi
-          if git push origin HEAD:main; then
-            echo "direct push ok"
-            exit 0
-          fi
-          echo "::warning::Direct push to main blocked (likely branch protection GH006). Falling back to PR."
-          # Reusable branch so twice-daily runs update one PR instead of spamming.
           BRANCH="auto-update/data-cache"
           git checkout -B "$BRANCH"
           git push --force-with-lease -u origin "$BRANCH"
+          gh label create --repo "${{ github.repository }}" "auto-update" --description "Automated data-refresh PRs" --color "0e8a16" 2>/dev/null || true
           EXISTING_PR=$(gh pr list --repo "${{ github.repository }}" --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
           if [ -n "$EXISTING_PR" ]; then
             echo "updating existing PR #$EXISTING_PR"
             gh pr comment --repo "${{ github.repository }}" "$EXISTING_PR" --body "Refreshed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" || true
             exit 0
           fi
-          BODY="Automated data refresh — direct push to \`main\` was blocked by branch protection (GH006), so this PR carries the snapshot instead.
+          BODY="Automated data refresh (permanent PR flow — main is protected, so the updater opens a PR instead of pushing directly).
 
           - Updates \`data.js\` snapshot + regenerated docs.
           - Merge when Validate is green to restore the twice-daily cache.
-          - To restore direct pushes: either allow the automation to bypass \`main\` protection (ruleset bypass for \`github-actions[bot]\`) or add an admin PAT as \`AUTO_UPDATE_PAT\` (contents: write) — the workflow prefers direct push and only falls back to PR.
 
           Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           gh pr create --repo "${{ github.repository }}" --base main --head "$BRANCH" \
             --title "Auto-update model data and exchange rates" \
             --body "$BODY" \
-            --label "auto-update-failure" || \
+            --label "auto-update" || \
           gh pr create --repo "${{ github.repository }}" --base main --head "$BRANCH" \
             --title "Auto-update model data and exchange rates" \
             --body "$BODY"
@@ -188,7 +176,6 @@ jobs:
           BODY="The scheduled **Update Model Data Cache** run failed: $RUN_URL
 
           Likely causes, in order:
-          - Branch protection blocked the direct push to `main` (GH006 'Changes must be made through a pull request'). The workflow now falls back to a PR (`auto-update/data-cache`) — merge it, or allow bypass / set AUTO_UPDATE_PAT to restore direct pushes.
           - A provider endpoint changed shape or is unreachable (see the updater log for which fetch threw)
           - MISTRAL_API_KEY expired or revoked (Mistral fetch is the only authenticated source)
           - models.dev / deggo response shape changed (quality fields, catalog meta)
