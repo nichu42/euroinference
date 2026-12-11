@@ -1,6 +1,6 @@
-// Auto-generated data file - Do not edit manually. Generated at 2026-12-11T13:12:59.271Z
+// Auto-generated data file - Do not edit manually. Generated at 2026-12-11T13:15:13.919Z
 
-const LAST_UPDATED = "2026-12-11T13:12:59.271Z";
+const LAST_UPDATED = "2026-12-11T13:15:13.919Z";
 const UPDATE_STATUS = {"exchangeRate":true,"mammouth":true,"cortecs":true,"edenai":true,"opper":true,"eurouter":true,"requesty":true,"greenpt":true,"mistral":true,"openrouter":true,"modelsDev":true,"deggo":true};
 
 const EXCHANGE_RATE = {"date":"2026-12-11","base":"EUR","quote":"USD","rate":1.0846};
