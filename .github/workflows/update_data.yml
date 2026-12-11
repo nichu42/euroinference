@@ -35,6 +35,7 @@ on:
 permissions:
   contents: write
   issues: write
+  pull-requests: write
 
 concurrency:
   group: update-cache
@@ -100,7 +101,7 @@ jobs:
         run: node scripts/update_data.js
 
       - name: Snapshot invariants
-        # Gate before commit: a bad scrape must never land on main.
+        # Gate before commit: a bad scrape must never land on main/PR.
         if: github.event_name != 'pull_request'
         run: node scripts/check_invariants.js
 
@@ -111,15 +112,71 @@ jobs:
           node scripts/build_privacy.js
           node scripts/build_sitemap.js
 
-      - name: Commit and Push Changes
+      - name: Mint App token for bypass push
+        # Fully hands-off when configured: GitHub App in the bypass list can
+        # push past the PR requirement. GITHUB_TOKEN can never bypass.
+        # Missing vars/secrets => step fails soft, PR fallback below handles it.
+        id: app-token
         if: github.event_name != 'pull_request'
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ vars.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+        continue-on-error: true
+
+      - name: Push direct with App bypass or open PR fallback
+        # Hands-off when APP_ID + APP_PRIVATE_KEY are set and the App is in the
+        # bypass list: direct push lands, no human merge. Otherwise reusable
+        # PR (auto-update/data-cache) keeps protection intact.
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APP_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data.js config credits.html methodology.html privacy.html sitemap.xml
           # Commit only if there are changes to prevent empty commits
-          git diff --quiet && git diff --staged --quiet || git commit -m "Auto-update model data and exchange rates [skip ci]"
-          git push
+          if git diff --quiet && git diff --staged --quiet; then
+            echo "no changes to commit"
+            exit 0
+          fi
+          git commit -m "Auto-update model data and exchange rates [skip ci]"
+          if [ -n "${APP_TOKEN:-}" ]; then
+            echo "App token present: trying direct push (bypass)"
+            git remote set-url origin "https://x-access-token:${APP_TOKEN}@github.com/${{ github.repository }}.git"
+            if git push origin HEAD:main; then
+              echo "direct push ok — fully automatic"
+              exit 0
+            fi
+            echo "::warning::Direct push with App token failed (check bypass list). Falling back to PR."
+            git remote set-url origin "https://github.com/${{ github.repository }}.git"
+          else
+            echo "::notice::APP_ID/APP_PRIVATE_KEY not configured — using PR fallback (needs human merge)."
+          fi
+          BRANCH="auto-update/data-cache"
+          git checkout -B "$BRANCH"
+          git push --force-with-lease -u origin "$BRANCH"
+          gh label create --repo "${{ github.repository }}" "auto-update" --description "Automated data-refresh PRs" --color "0e8a16" 2>/dev/null || true
+          EXISTING_PR=$(gh pr list --repo "${{ github.repository }}" --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTING_PR" ]; then
+            echo "updating existing PR #$EXISTING_PR"
+            gh pr comment --repo "${{ github.repository }}" "$EXISTING_PR" --body "Refreshed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" || true
+            exit 0
+          fi
+          BODY="Automated data refresh (main is protected — App bypass missing or failed, so this PR fallback carries the snapshot).
+
+          - Updates \`data.js\` snapshot + regenerated docs.
+          - Merge when Validate is green to restore the twice-daily cache.
+
+          Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          gh pr create --repo "${{ github.repository }}" --base main --head "$BRANCH" \
+            --title "Auto-update model data and exchange rates" \
+            --body "$BODY" \
+            --label "auto-update" || \
+          gh pr create --repo "${{ github.repository }}" --base main --head "$BRANCH" \
+            --title "Auto-update model data and exchange rates" \
+            --body "$BODY"
 
   report-failure:
     # Auto-open (or comment on) an issue when the refresh fails hard, so a
