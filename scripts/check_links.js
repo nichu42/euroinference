@@ -2,15 +2,22 @@
 // EuroInference – GNU AGPL-3.0-or-later (see LICENSE).
 'use strict';
 
-// Weekly link probe: GETs the fetched provider endpoints plus every source
+// Daily link probe: GETs the fetched provider endpoints plus every source
 // URL referenced in config/*.json. Zero dependencies, hermetic otherwise.
 // Exits 1 listing the failures so CI can file a broken-link issue.
+// Transient failures (timeout, network error, HTTP 408/5xx) get one retry
+// after a short delay — a single slow response on a live page must not file
+// a broken-link issue. Definitive failures (e.g. 404) are not retried.
 
 const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
 const TIMEOUT_MS = 25000;
+// One retry keeps the worst case bounded: (N/concurrency) batches of
+// (2 × TIMEOUT_MS + RETRY_DELAY_MS) ≈ 8 × 52s < the 10-minute job timeout.
+const MAX_ATTEMPTS = 2;
+const RETRY_DELAY_MS = 2000;
 
 const SOURCES = [
   'https://models.dev/models.json',
@@ -52,11 +59,13 @@ function configUrls() {
   return [...urls];
 }
 
-async function probe(url) {
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+async function probeOnce(url, fetchImpl = fetch) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
   try {
-    const res = await fetch(url, {
+    const res = await fetchImpl(url, {
       headers: { 'user-agent': 'EuroInference-linkcheck/1.0' },
       signal: ctrl.signal
     });
@@ -67,13 +76,36 @@ async function probe(url) {
     if (res.status === 401 && AUTH_REQUIRED.has(url)) {
       return { url, ok: true, note: '401 (key required, endpoint alive)' };
     }
-    if (!res.ok) return { url, ok: false, note: `HTTP ${res.status}` };
+    if (!res.ok) {
+      const retryable = res.status === 408 || res.status >= 500;
+      // Free the connection before a retry; the body is not needed.
+      if (retryable) res.body?.cancel?.().catch(() => {});
+      return { url, ok: false, note: `HTTP ${res.status}`, retryable };
+    }
     return { url, ok: true };
   } catch (err) {
-    return { url, ok: false, note: err.name === 'AbortError' ? 'timeout' : err.message };
+    return { url, ok: false, note: err.name === 'AbortError' ? 'timeout' : err.message, retryable: true };
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function probe(url, { fetchImpl = fetch, delay = sleep, maxAttempts = MAX_ATTEMPTS } = {}) {
+  let result;
+  let attemptsMade = 0;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    attemptsMade = attempt;
+    result = await probeOnce(url, fetchImpl);
+    if (result.ok) {
+      if (attempt > 1) result.note = result.note ? `${result.note}; ok on attempt ${attempt}` : `ok on attempt ${attempt}`;
+      return result;
+    }
+    if (!result.retryable || attempt === maxAttempts) break;
+    await delay(RETRY_DELAY_MS);
+  }
+  if (attemptsMade > 1) result.note = `${result.note} after ${attemptsMade} attempts`;
+  delete result.retryable;
+  return result;
 }
 
 async function main() {
@@ -81,7 +113,7 @@ async function main() {
   console.log(`probing ${urls.length} URLs`);
   // Bounded parallelism: sequential probing with a 25s timeout each can
   // exceed the maintenance job timeout when several hosts hang. Eight
-  // workers keep the worst case near (N/8) * timeout.
+  // workers keep the worst case near (N/8) * (2 * timeout + retry delay).
   const CONCURRENCY = 8;
   const results = new Array(urls.length);
   let next = 0;
@@ -106,7 +138,11 @@ async function main() {
   console.log('link check: ok');
 }
 
-main().catch(err => {
-  console.error(err);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch(err => {
+    console.error(err);
+    process.exit(1);
+  });
+}
+
+module.exports = { probe, probeOnce, configUrls, MAX_ATTEMPTS, RETRY_DELAY_MS, TIMEOUT_MS };
