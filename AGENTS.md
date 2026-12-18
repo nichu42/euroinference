@@ -47,7 +47,13 @@ For local Mistral API inspection, place `MISTRAL_API_KEY` in the gitignored root
 .\start.ps1 -SkipUpdate -Port 9090
 ```
 
-The launcher runs the updater (needs `MISTRAL_API_KEY` in `.env` for the Mistral catalog), rebuilds `credits/methodology/privacy.html`, then serves via `scripts/serve.js` (default `http://localhost:8080/`, override with `PORT`).
+```bash
+./start.sh                      # Linux/macOS mirror of start.ps1
+./start.sh --skip-update        # serve the checked-in cache, no network refresh
+./start.sh --skip-update --port 9090 --no-browser
+```
+
+The launchers run the updater (needs `MISTRAL_API_KEY` in `.env` for the Mistral catalog), rebuild `credits/methodology/privacy.html`, then serve via `scripts/serve.js` (default `http://localhost:8080/`, override with `PORT`).
 
 ## CI Workflows
 

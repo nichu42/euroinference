@@ -15,7 +15,7 @@ Open an issue first for changes that affect the comparison model, provider behav
 Requirements:
 
 - Node.js 18 or newer
-- PowerShell on Windows when using the project launcher
+- PowerShell on Windows, or bash on Linux/macOS, when using the project launcher
 
 Clone the repository and run the dashboard with the checked-in cache:
 
@@ -25,7 +25,13 @@ Set-Location euroinference
 .\start.ps1 -SkipUpdate
 ```
 
-The default local URL is `http://localhost:8080/`. Use `-Port` to select another port.
+```bash
+git clone https://github.com/nichu42/euroinference.git
+cd euroinference
+./start.sh --skip-update
+```
+
+The default local URL is `http://localhost:8080/`. Use `-Port` (PowerShell) or `--port` (bash) to select another port.
 
 To refresh provider data, set `MISTRAL_API_KEY` in a local gitignored `.env` file and run:
 
