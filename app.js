@@ -21,19 +21,20 @@ let dateFilter = '12m'; // preset Last 12 months (reasonable default to reduce w
 let hideUnknownDates = true; // when date filter active, hide models with no release_date (toggle-controlled)
 
 // Workload estimator inputs (used to compute the "Cost (your workload)" column).
-// Defaults: 50K input / 5K output tokens — realistic agentic per-task (ChatDev ~54% input, 5-step ~50k total; see research).
+// Default (Coding Agent preset): 50K input / 500 output tokens — 2026 coding-agent
+// traces are input-heavy (~100:1) with most input served from cache.
 // RAG 20K/1K, Chat 2K/0.5K are set via preset chips. Min context default 32k for regular coding.
 let minContextSize = 32000;
 let workloadInputTokens = 50000;
-let workloadOutputTokens = 5000;
+let workloadOutputTokens = 500;
 
 // Prompt-caching assumptions behind the "Cost (your workload)" column.
 // cacheAwareCost toggles the blended formula on/off; cachedInputShare is the assumed
 // share of input tokens served from cache; cacheReuseRounds (R) amortizes write
 // premiums across the average number of times a cached context is re-read.
 let cacheAwareCost = true;
-let cachedInputShare = 0.8; // Agentic preset (realistic: 80% cached, R=8)
-let cacheReuseRounds = 8;
+let cachedInputShare = 0.93; // Coding Agent preset, default (93% cached, R=16)
+let cacheReuseRounds = 16;
 let onlyCachingProviders = false; // visibility filter: hide offers without caching support
 
 // Single source of truth for every cache-math explanation rendered in the UI.
@@ -46,7 +47,6 @@ const CACHE_FORMULA_RULES = [
 const CACHE_SHARE_PRESETS = [
   { label: 'Chat', share: 0 },
   { label: 'RAG', share: 40 },
-  { label: 'Agentic', share: 80 },
   { label: 'Coding Agent', share: 93 }
 ];
 const DEFAULT_CACHE_REUSE_ROUNDS = 4;
@@ -1008,7 +1008,7 @@ function getDateCutoff() {
   return null;
 }
 function isDefaultBakedView() {
-  return selectedProvider.length === 0 && !onlyCachingProviders && workloadInputTokens === 50000 && workloadOutputTokens === 5000 && cacheAwareCost === true && Math.abs(cachedInputShare - 0.8) < 1e-9 && cacheReuseRounds === 8;
+  return selectedProvider.length === 0 && !onlyCachingProviders && workloadInputTokens === 50000 && workloadOutputTokens === 500 && cacheAwareCost === true && Math.abs(cachedInputShare - 0.93) < 1e-9 && cacheReuseRounds === 16;
 }
 
 let _renderId = 0;
@@ -2653,13 +2653,11 @@ function setupUIEventListeners() {
       const share = parseFloat(chip.dataset.share);
       if (Number.isNaN(share)) return;
       cachedInputShare = share;
-      // Realistic token presets per workflow (research: agentic ~50k/5k, RAG ~20k/1k, Chat ~2k/0.5k)
+      // Realistic token presets per workflow (research: coding agent ~50k/0.5k, RAG ~20k/1k, Chat ~2k/0.5k)
       if (Math.abs(share - 0.93) < 1e-9) {
-        // Coding Agent preset: ~93% cache-read / ~5% cache-write 2026 traces.
+        // Coding Agent preset (default): ~93% cache-read / ~5% cache-write 2026 traces.
         // R=16 puts the write share at s/R ≈ 5.8%; the rest prices at base.
         workloadInputTokens = 50000; workloadOutputTokens = 500; cacheReuseRounds = 16;
-      } else if (Math.abs(share - 0.8) < 1e-9) {
-        workloadInputTokens = 50000; workloadOutputTokens = 5000; cacheReuseRounds = 8;
       } else if (Math.abs(share - 0.4) < 1e-9) {
         workloadInputTokens = 20000; workloadOutputTokens = 1000; cacheReuseRounds = 4;
       } else if (Math.abs(share) < 1e-9) {

@@ -163,7 +163,7 @@ function getOfferCacheRatesEUR(providerId, offer, rate) {
 function getOfferEffectiveInputCostEUR(providerId, offer, rate) {
   const base = getOfferInputCostEUR(providerId, offer, rate);
   if (base === null) return null;
-  const share = 0.8, reuse = 8; // realistic agentic: 80% cached, R=8 reuses per research
+  const share = 0.93, reuse = 16; // Coding Agent default: 93% cached, R=16 (write share ~= s/R ~= 5.8%)
   const { read, write } = getOfferCacheRatesEUR(providerId, offer, rate);
   const readRate = (Number.isFinite(read) && read < base) ? read : base;
   const writeRate = Number.isFinite(write) ? write : base;
@@ -564,7 +564,7 @@ async function run() {
     }
   }
 
-  // Bake lowest browser work — cheapest input/output/effective/workload + provider order for default view (50k in @80% cached/R=8 / 5k out)
+  // Bake lowest browser work — cheapest input/output/effective/workload + provider order for default view (50k in @93% cached/R=16 / 500 out — Coding Agent preset)
   {
     const euRate = (() => {
       if (!exchangeRateData) return 1.1652;
@@ -573,7 +573,7 @@ async function run() {
       if (exchangeRateData.rates?.USD) return exchangeRateData.rates.USD;
       return 1.1652;
     })();
-    const inTokens = 50000, outTokens = 5000;
+    const inTokens = 50000, outTokens = 500;
     for (const m of unified) {
       let bestInEUR = null, bestOutEUR = null, bestEffInEUR = null, bestWorkloadEUR = null, bestWorkloadUSD = null;
       const workloads = [];

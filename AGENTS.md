@@ -93,7 +93,7 @@ Update these files instead of hardcoding provider-specific aliases in executable
 - Never fabricate cache rates. `scripts/update_data.js` drops invalid/non-positive cache values during generation; zero means "not offered" (EURouter sentinel), never free.
 - The blended formula `p_eff = base·(1−s) + (s/R)·[w + (R−1)·r]` lives as constants in `app.js` (`CACHE_FORMULA_TEXT`, `CACHE_FORMULA_RULES`) and must stay mirrored in `METHODOLOGY.md`; regenerate `methodology.html` via `node scripts/build_methodology.js` after any change.
 - Workload cost is computed per offer (input, output and cache rates of one provider together), never mixed across offers.
-- Defaults: caching math on, Agentic preset s=80%, reuse R=8. Additional Coding Agent preset s=93%, R=16, 50k/500 tokens (2026 coding traces; write share ≈ s/R) — never the baked default, so `isDefaultBakedView()` stays Agentic. Calibration evidence is documented in METHODOLOGY.md.
+- Defaults: caching math on, Coding Agent preset s=93%, reuse R=16, 50k/500 tokens (2026 coding traces; write share ≈ s/R) — this replaced Agentic (s=80%, R=8) as the default and baked view, so `isDefaultBakedView()` and the updater's bake constants must stay Coding Agent. Calibration evidence is documented in METHODOLOGY.md.
 
 ## Scoring, Pareto & Docs Standards
 
