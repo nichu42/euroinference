@@ -22,7 +22,7 @@ total = (p_eff·input + out·output) / 1,000,000
 ```
 
 * `base` / `out` — list prices.
-* `s` — share of input from cache (Chat 0%, RAG 40%, Agentic 80%, Coding Agent 93%).
+* `s` — share of input from cache (Chat 0%, RAG 40%, Coding Agent 93% — the default).
 * `R` — how often a cached prompt is reused (2, 4, 8, 16, or ∞).
 * `r` / `w` — provider's cache read / write price. If a rate isn't published, we use `base` (no discount) — unknown never means free.
 
@@ -38,9 +38,7 @@ One number can never encode *your* constraints — a sovereignty requirement, a 
 
 ## Caching in practice
 
-Defaults are **Agentic 80% / R=8, on**. That's intentionally below top agents (Claude Code 92% hits) and matches published measurements of 41–80% savings for agentic workloads.
-
-The **Coding Agent 93%** preset (50k input / 500 output tokens, R=16) approximates 2026 production coding traces — roughly 93% cache-read, 5% cache-write, 1% fresh input and 1% output. Our formula has no separate fresh/write shares, so R=16 puts the write share at `s/R ≈ 5.8%` and prices the remainder at base: close to the measured mix, deliberately a little conservative on the fresh share. This is why cache-*write* pricing matters so much in coding loops: when almost everything is a re-read, the occasional write can be half the input bill.
+Defaults are **Coding Agent 93% / R=16, on** (50k input / 500 output tokens). That now matches what 2026 production coding traces actually measure — roughly 93% cache-read, 5% cache-write, 1% fresh input and 1% output — instead of the older, more conservative agentic assumption (80% / R=8) it replaced. Our formula has no separate fresh/write shares, so R=16 puts the write share at `s/R ≈ 5.8%` and prices the remainder at base: close to the measured mix, deliberately a little conservative on the fresh share. This is why cache-*write* pricing matters so much in coding loops: when almost everything is a re-read, the occasional write can be half the input bill.
 
 Per offer we show: **Priced** (rate published), **Supported, no rate**, **Not supported**, **Unknown**. Only *Priced* gives a discount.
 

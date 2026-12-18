@@ -241,23 +241,22 @@
                   </label>
                   <label class="workload-field">
                     <span class="workload-label">Output</span>
-                    <input type="number" id="filter-output-tokens" min="1" step="100" value="5000">
+                    <input type="number" id="filter-output-tokens" min="1" step="100" value="500">
                     <span class="workload-suffix">tokens</span>
                   </label>
                   <div class="cache-share-group" role="group" aria-label="Assumed share of input tokens served from cache">
                     <span class="cache-label">Cached input</span>
                     <button type="button" class="cache-chip" data-share="0" aria-pressed="false" title="No cached input assumed (plain chat workloads)">Chat 0%</button>
                     <button type="button" class="cache-chip" data-share="0.4" aria-pressed="false" title="40% of input tokens assumed cached (retrieval-style workloads)">RAG 40%</button>
-                    <button type="button" class="cache-chip" data-share="0.8" aria-pressed="false" title="80% of input tokens assumed cached (agentic coding workloads)">Agentic 80%</button>
-                    <button type="button" class="cache-chip" data-share="0.93" aria-pressed="false" title="93% of input tokens assumed cached (2026 coding-agent traces: ~93% cache-read, ~5% cache-write; sets 50k input / 500 output tokens and 16× reuses)">Coding Agent 93%</button>
+                    <button type="button" class="cache-chip" data-share="0.93" aria-pressed="false" title="93% of input tokens assumed cached (2026 coding-agent traces: ~93% cache-read, ~5% cache-write; sets 50k input / 500 output tokens and 16× reuses) — default">Coding Agent 93%</button>
                   </div>
                   <label class="cache-reuse-field" title="Average number of times each cached context is re-read before expiry; amortizes cache-write premiums">
                     <span class="cache-label">Reuses</span>
                     <select id="filter-cache-reuse">
                       <option value="2">2×</option>
                       <option value="4">4×</option>
-                      <option value="8" selected>8×</option>
-                      <option value="16">16×</option>
+                      <option value="8">8×</option>
+                      <option value="16" selected>16×</option>
                       <option value="Infinity">Steady state (∞)</option>
                     </select>
                   </label>
