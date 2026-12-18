@@ -1543,10 +1543,18 @@ function renderParetoChart(models) {
 
   const medX = xOf(paretoMedian(points.map(p => p.cost)));
   const medY = yOf(paretoMedian(points.map(p => p.quality)));
-  const sweetW = Math.max(pw * 0.34, Math.min(pw * 0.52, medX - pad.left));
-  const sweetH = Math.max(ph * 0.34, Math.min(ph * 0.52, medY - pad.top));
-  const sweetSpotSvg = `<rect class="pareto-sweetspot" x="${pad.left}" y="${pad.top}" width="${sweetW.toFixed(1)}" height="${sweetH.toFixed(1)}" rx="6"/>`
-    + `<text class="pareto-hint" x="${pad.left + 10}" y="${pad.top + 17}">↖ Smarter &amp; cheaper</text>`;
+  // Clamp range 34–68%: a tighter upper clamp (52%) can shrink the box inside
+  // the medians it is anchored to (medians past halfway), leaving it empty by
+  // construction. Hide the box entirely if a tight filter still empties it.
+  const sweetW = Math.max(pw * 0.34, Math.min(pw * 0.68, medX - pad.left));
+  const sweetH = Math.max(ph * 0.34, Math.min(ph * 0.68, medY - pad.top));
+  const sweetRight = pad.left + sweetW;
+  const sweetBottom = pad.top + sweetH;
+  const sweetHasPoint = points.some(p => xOf(p.cost) <= sweetRight && yOf(p.quality) <= sweetBottom);
+  const sweetSpotSvg = sweetHasPoint
+    ? `<rect class="pareto-sweetspot" x="${pad.left}" y="${pad.top}" width="${sweetW.toFixed(1)}" height="${sweetH.toFixed(1)}" rx="6"/>`
+      + `<text class="pareto-hint" x="${pad.left + 10}" y="${pad.top + 17}">↖ Smarter &amp; cheaper</text>`
+    : '';
 
   const xTicks = paretoLogTicks(Math.pow(10, logMin), Math.pow(10, logMax));
   const yStep = ySpan > 35 ? 10 : 5;
