@@ -36,6 +36,8 @@ let cacheAwareCost = true;
 let cachedInputShare = 0.93; // Coding Agent preset, default (93% cached, R=16)
 let cacheReuseRounds = 16;
 let onlyCachingProviders = false; // visibility filter: hide offers without caching support
+let onlyNoTraining = true; // quick filter, ON BY DEFAULT: only offers whose provider states no training (unknown never passes)
+let retentionFilter = ''; // quick filter: '', 'zdr', 'le30', 'le60', 'le90' (zero-retention or <= days; unknown never passes)
 
 // Single source of truth for every cache-math explanation rendered in the UI.
 const CACHE_FORMULA_TEXT = 'p_eff = base·(1−s) + (s/R)·[w + (R−1)·r]';
@@ -96,6 +98,7 @@ async function init() {
   setupUIEventListeners();
   renderCreatorsFilter();
   updateCacheControls();
+  syncPrivacyQuickButtons();
   applyFiltersAndRender();
 }
 
@@ -735,16 +738,48 @@ function getOfferEffectiveInputCost(providerId, offer, currency = selectedCurren
   return baseIn * (1 - share) + share * amortizedCachedRate;
 }
 
-// Offers considered under the current visibility filter. With "only caching-capable
+// Offers considered under the current visibility filters. With "only caching-capable
 // providers" enabled, offers without caching support are excluded from every column.
+// The training/retention quick filters and the Pareto sovereignty criteria/tier
+// work the same way, per offer, against the published sovereignty policy
+// (sovereigntyByProvider / euSovereignFlags): a model disappears when no offer
+// qualifies, and unknown policy never passes a restrictive filter. The Pareto
+// buttons therefore drive the table exactly like the dropdowns do.
 function getActiveOffers(modelObj) {
-  const entries = Object.entries(modelObj.offers);
-  if (!onlyCachingProviders) return entries;
-  return entries.filter(([providerKey, offer]) => {
-    const providerId = providerKey === 'mistral-regional' ? 'mistral' : providerKey;
-    const state = getOfferCacheSupport(providerId, offer);
-    return state === 'priced' || state === 'flagged';
-  });
+  let entries = Object.entries(modelObj.offers);
+  if (onlyCachingProviders) {
+    entries = entries.filter(([providerKey, offer]) => {
+      const providerId = providerKey === 'mistral-regional' ? 'mistral' : providerKey;
+      const state = getOfferCacheSupport(providerId, offer);
+      return state === 'priced' || state === 'flagged';
+    });
+  }
+  if (onlyNoTraining || retentionFilter) {
+    entries = entries.filter(([providerId]) => {
+      const sov = (modelObj.sovereigntyByProvider || {})[providerId] || {};
+      if (onlyNoTraining && sov.training !== false) return false;
+      if (retentionFilter === 'zdr' && sov.zeroRetention !== true) return false;
+      if (retentionFilter.startsWith('le')) {
+        const maxDays = Number(retentionFilter.slice(2));
+        const within = sov.zeroRetention === true ||
+          (Number.isFinite(sov.retentionDays) && sov.retentionDays <= maxDays);
+        if (!within) return false;
+      }
+      return true;
+    });
+  }
+  if (PARETO_CRITERIA.some(c => paretoCriteria[c.key]) || paretoInferenceTier !== 'any') {
+    entries = entries.filter(([providerId]) => {
+      const norm = modelObj.normalizedOffers && modelObj.normalizedOffers[providerId];
+      const flags = euSovereignFlags(modelObj, providerId, norm && norm.rawModelId);
+      if (paretoCriteria.providerHosting && !(flags.jurisdictionEu && flags.hostingEu)) return false;
+      if (paretoCriteria.modelType && !flags.europeanOrOpenWeights) return false;
+      if (paretoInferenceTier === 'eu' && !flags.inferenceEu) return false;
+      if (paretoInferenceTier === 'sovereign' && !(flags.inferenceEu && flags.inferenceNonUS)) return false;
+      return true;
+    });
+  }
+  return entries;
 }
 
 function getInputCostPerMillion(modelObj, currency = selectedCurrency) {
@@ -1008,7 +1043,24 @@ function getDateCutoff() {
   return null;
 }
 function isDefaultBakedView() {
-  return selectedProvider.length === 0 && !onlyCachingProviders && workloadInputTokens === 50000 && workloadOutputTokens === 500 && cacheAwareCost === true && Math.abs(cachedInputShare - 0.93) < 1e-9 && cacheReuseRounds === 16;
+  return selectedProvider.length === 0 && !onlyCachingProviders && !onlyNoTraining && !retentionFilter && !PARETO_CRITERIA.some(c => paretoCriteria[c.key]) && paretoInferenceTier === 'any' && workloadInputTokens === 50000 && workloadOutputTokens === 500 && cacheAwareCost === true && Math.abs(cachedInputShare - 0.93) < 1e-9 && cacheReuseRounds === 16;
+}
+
+// Secondary order for scored-column sorts (quality/value/context) among
+// unknowns and exact ties: newest release first (unknown date last), then
+// cheapest workload, then friendly name, then id — total and NaN-free.
+function newestFirstCompare(a, b, ca, cb) {
+  const dateA = a.modelsDev && a.modelsDev.release_date ? Date.parse(a.modelsDev.release_date) : NaN;
+  const dateB = b.modelsDev && b.modelsDev.release_date ? Date.parse(b.modelsDev.release_date) : NaN;
+  const timeA = Number.isFinite(dateA) ? dateA : -Infinity;
+  const timeB = Number.isFinite(dateB) ? dateB : -Infinity;
+  if (timeA !== timeB) return timeB - timeA;
+  const workA = ca.workloadCost ?? Infinity;
+  const workB = cb.workloadCost ?? Infinity;
+  if (workA !== workB) return workA - workB;
+  const nameCmp = String(ca.friendly || '').localeCompare(String(cb.friendly || ''), undefined, { sensitivity: 'base' });
+  if (nameCmp !== 0) return nameCmp;
+  return String(a.id || '').localeCompare(String(b.id || ''), undefined, { sensitivity: 'base' });
 }
 
 let _renderId = 0;
@@ -1097,12 +1149,25 @@ function applyFiltersAndRender() {
 
   filtered.sort((a, b) => {
     const ca = computed.get(a), cb = computed.get(b);
+    // Scored columns (quality/value/context): unknown always sorts last, in
+    // BOTH directions — unknown is not worst (and never 0). Among unknowns
+    // (and exact ties) the secondary order is newest first. This also avoids
+    // the old -Infinity - -Infinity = NaN comparator for unrated pairs.
+    const isScoredColumn = currentSortColumn === 'quality' || currentSortColumn === 'value' || currentSortColumn === 'context';
+    if (isScoredColumn) {
+      let unknownA = false, unknownB = false;
+      if (currentSortColumn === 'quality') { unknownA = ca.quality === null; unknownB = cb.quality === null; }
+      else if (currentSortColumn === 'value') { unknownA = ca.value === null; unknownB = cb.value === null; }
+      else { unknownA = !(ca.ctx && ca.ctx.min); unknownB = !(cb.ctx && cb.ctx.min); }
+      if (unknownA !== unknownB) return unknownA ? 1 : -1;
+      if (unknownA) return newestFirstCompare(a, b, ca, cb);
+    }
     let valA, valB;
     switch (currentSortColumn) {
       case 'id': valA = ca.friendly; valB = cb.friendly; break;
       case 'creator': valA = a.creator; valB = b.creator; break;
-      case 'quality': valA = ca.quality !== null ? ca.quality : -Infinity; valB = cb.quality !== null ? cb.quality : -Infinity; break;
-      case 'value': valA = ca.value !== null ? ca.value : -Infinity; valB = cb.value !== null ? cb.value : -Infinity; break;
+      case 'quality': valA = ca.quality; valB = cb.quality; break;
+      case 'value': valA = ca.value; valB = cb.value; break;
       case 'context': valA = (ca.ctx || getContextRange(a)).min || 0; valB = (cb.ctx || getContextRange(b)).min || 0; break;
       case 'input': valA = ca.inputCost ?? Infinity; valB = cb.inputCost ?? Infinity; break;
       case 'output': valA = ca.outputCost ?? Infinity; valB = cb.outputCost ?? Infinity; break;
@@ -1115,8 +1180,19 @@ function applyFiltersAndRender() {
       const idCmp = String(a.id || '').localeCompare(String(b.id || ''), undefined, { sensitivity: 'base' });
       return currentSortDirection === 'asc' ? idCmp : -idCmp;
     }
-    return currentSortDirection === 'asc' ? valA - valB : valB - valA;
+    const primaryCmp = currentSortDirection === 'asc' ? valA - valB : valB - valA;
+    if (primaryCmp !== 0) return primaryCmp;
+    return isScoredColumn ? newestFirstCompare(a, b, ca, cb) : 0;
   });
+
+  // Table Pareto marking: frontier under the currently enabled sovereignty
+  // criteria/tier — the same basis the chart plots, so ★ rows and chart
+  // frontier always agree (with nothing enabled this is the All-models basis).
+  const tableParetoIds = new Set(
+    paretoAnalysis(paretoPointsForCriteria(filtered, paretoCriteria, paretoInferenceTier)).frontier.map(p => p.model.id)
+  );
+  const paretoLegend = document.getElementById('pareto-legend');
+  if (paretoLegend) paretoLegend.hidden = tableParetoIds.size === 0;
 
   const countDisplay = document.getElementById('model-count-display');
   if (countDisplay) countDisplay.textContent = `${filtered.length}/${unifiedModels.length} shown`;
@@ -1124,7 +1200,7 @@ function applyFiltersAndRender() {
   if (totalDisplay) totalDisplay.textContent = unifiedModels.length;
 
   // Chunked render: first paint quickly, rest in rAF batches to keep UI responsive on currency switch
-  renderTableChunked(filtered, computed, myId);
+  renderTableChunked(filtered, computed, myId, tableParetoIds);
   // Pareto chart (above the table) follows the same filtered set — including
   // currency switches, which re-run this whole pipeline.
   _lastFilteredModels = filtered;
@@ -1152,13 +1228,33 @@ function buildCacheExplainerHtml() {
   `;
 }
 
+// Quick toggle buttons for the training/retention dropdowns (synced both
+// ways): training mirrors the select exactly; retention button toggles
+// between 'zdr' and '' (any) — pressed only in the zdr state, while the
+// dropdown keeps the fine-grained le30/le60/le90 options.
+function syncPrivacyQuickButtons() {
+  const trainBtn = document.getElementById('filter-train-btn');
+  if (trainBtn) {
+    trainBtn.classList.toggle('is-active', onlyNoTraining);
+    trainBtn.setAttribute('aria-pressed', String(onlyNoTraining));
+  }
+  const retentionBtn = document.getElementById('filter-retention-btn');
+  if (retentionBtn) {
+    const on = retentionFilter === 'zdr';
+    retentionBtn.classList.toggle('is-active', on);
+    retentionBtn.setAttribute('aria-pressed', String(on));
+  }
+}
+
 function updateCacheControls() {
   // Cost column header toggle + "(cache-adjusted)" suffix
   const suffix = document.getElementById('cost-header-suffix');
   if (suffix) suffix.hidden = !cacheAwareCost;
 
-  // Share preset chips
+  // Share preset chips (data-share only; the training/retention toggle
+  // buttons live in the Pareto header and sync via syncPrivacyQuickButtons)
   document.querySelectorAll('.cache-chip').forEach(chip => {
+    if (!chip.dataset.share) return;
     const chipShare = parseFloat(chip.dataset.share);
     const isActive = Number.isFinite(chipShare) && Math.abs(chipShare - cachedInputShare) < 1e-9;
     chip.classList.toggle('active', isActive);
@@ -1189,7 +1285,7 @@ function formatCurrency(val, currency = selectedCurrency) {
   return `${sym}${_numberFmt.format(val)}`;
 }
 
-function buildRowHtml(m, precomputed) {
+function buildRowHtml(m, precomputed, isPareto = false) {
   const inputCost = precomputed ? precomputed.inputCost : getInputCostPerMillion(m);
   const outputCost = precomputed ? precomputed.outputCost : getOutputCostPerMillion(m);
   const workloadCost = precomputed ? precomputed.workloadCost : getWorkloadCost(m);
@@ -1271,9 +1367,12 @@ function buildRowHtml(m, precomputed) {
     ? `<span style="color:var(--text-dark);" title="${vTitle}">?</span>`
     : `<span style="cursor:help;" title="${escapeHtml(vTitle)}">${_numberFmt.format(vScore)}</span>`;
   const friendly = precomputed ? precomputed.friendly : getHumanFriendlyName(m.id);
+  const rowTitle = isPareto
+    ? '★ Pareto frontier — unbeatable Quality/blended-price trade-off among current filters. Click to view details and provider comparison'
+    : 'Click to view details and provider comparison';
   return `
-      <tr class="clickable-row" onclick="openComparison('${m.id}')" title="Click to view details and provider comparison">
-        <td><div class="model-name">${friendly}</div></td>
+      <tr class="clickable-row${isPareto ? ' is-pareto' : ''}" onclick="openComparison('${m.id}')" title="${rowTitle}">
+        <td><div class="model-name">${isPareto ? '<span class="pareto-star" aria-hidden="true">★</span> ' : ''}${friendly}${isPareto ? '<span class="visually-hidden">(Pareto frontier)</span>' : ''}</div></td>
         <td><span style="font-weight: 500; font-size: 0.85rem;">${m.creator}</span></td>
         <td style="font-family:var(--font-mono); text-align:center;">${valueHtml}</td>
         <td style="font-family:var(--font-mono); text-align:center;">${qualityHtml}</td>
@@ -1298,7 +1397,7 @@ function renderTable(models) {
   tbody.innerHTML = models.map(m => buildRowHtml(m, null)).join('');
 }
 
-function renderTableChunked(models, computed, renderId) {
+function renderTableChunked(models, computed, renderId, paretoIds = new Set()) {
   const tbody = document.getElementById('models-table-body');
   if (!tbody) return;
   if (window._tableObserver) { try { window._tableObserver.disconnect(); } catch {} window._tableObserver = null; }
@@ -1314,7 +1413,7 @@ function renderTableChunked(models, computed, renderId) {
   let idx = 0;
   const firstEnd = Math.min(PAGE, models.length);
   let html = '';
-  for (let i = 0; i < firstEnd; i++) html += buildRowHtml(models[i], computed.get(models[i]));
+  for (let i = 0; i < firstEnd; i++) html += buildRowHtml(models[i], computed.get(models[i]), paretoIds.has(models[i].id));
   if (firstEnd < models.length) {
     html += `<tr id="table-sentinel"><td colspan="9" style="text-align:center; padding:12px; color:var(--text-muted); font-size:0.8rem;">Showing ${firstEnd} of ${models.length} — scroll to load more</td></tr>`;
   }
@@ -1332,7 +1431,7 @@ function renderTableChunked(models, computed, renderId) {
     if (s) s.remove();
     if (idx >= models.length) return;
     let allHtml = '';
-    for (let i = idx; i < models.length; i++) allHtml += buildRowHtml(models[i], computed.get(models[i]));
+    for (let i = idx; i < models.length; i++) allHtml += buildRowHtml(models[i], computed.get(models[i]), paretoIds.has(models[i].id));
     tbody.insertAdjacentHTML('beforeend', allHtml);
     idx = models.length;
   };
@@ -1344,7 +1443,7 @@ function renderTableChunked(models, computed, renderId) {
     const start = performance.now();
     const nextEnd = Math.min(idx + 60, models.length);
     let chunkHtml = '';
-    for (let i = idx; i < nextEnd; i++) chunkHtml += buildRowHtml(models[i], computed.get(models[i]));
+    for (let i = idx; i < nextEnd; i++) chunkHtml += buildRowHtml(models[i], computed.get(models[i]), paretoIds.has(models[i].id));
     idx = nextEnd;
     const sentinel = document.getElementById('table-sentinel');
     if (sentinel) sentinel.remove();
@@ -1371,20 +1470,55 @@ function renderTableChunked(models, computed, renderId) {
 // table rows the chart must be reachable without scrolling the whole board
 // (GoValue can place it below its short table; EuroInference cannot).
 // X axis is our own blended list price ((in+out)/2 from the cheapest EU
-// offer — the same basis as EUR Value), Y axis is deggo Quality. Sovereign
-// mode swaps the basis to the cheapest EU-Sovereign offer per model.
-let paretoMode = 'all'; // 'all' | 'sovereign'
+// offer — the same basis as EUR Value), Y axis is deggo Quality. The
+// sovereignty buttons require individual criteria (EU provider/hosting,
+// EU inference, European/open-weights model); models are then priced at
+// their cheapest offer meeting the enabled criteria. No criteria enabled =
+// All models (baked blendedEUR basis).
+// UI groups over the euSovereignFlags atomics: jurisdiction+hosting are one
+// button (each alone is a near-noop — almost every offer has an EU gateway;
+// together they mean "EU-domiciled provider, EU-hosted gateway"). The chart
+// deliberately has no non-US-operator criteria (hosting/inference operator
+// nationality is a modal-badge distinction, not a chart filter); all three
+// groups on is the chart's Strict EU preset, not badge-strict sovereignty.
+const PARETO_CRITERIA = [
+  { key: 'providerHosting', flags: ['jurisdictionEu', 'hostingEu'], label: 'EU provider & hosting' },
+  { key: 'modelType', flags: ['europeanOrOpenWeights'], label: 'EU/open-weights model' }
+];
+// Inference is a single cycling button (Global -> EU incl. US -> EU-Sovereign
+// -> Global), not a toggle or segment: the site distinguishes global/other
+// inference, EU inference incl. US operators (the EU(US) badge tier), and
+// EU-Sovereign inference (EU + non-US signal). The button is permanently
+// highlighted — a tier is always selected, Global included.
+const PARETO_INFERENCE_TIERS = {
+  any: { flags: [], label: null, short: 'Global Inference' },
+  eu: { flags: ['inferenceEu'], label: 'EU Data Centre Inference', short: 'EU Data Centre Inference' },
+  sovereign: { flags: ['inferenceEu', 'inferenceNonUS'], label: 'EU-Sovereign Inference', short: 'EU-Sovereign Inference' }
+};
+const PARETO_TIER_ORDER = ['any', 'eu', 'sovereign'];
+let paretoCriteria = Object.fromEntries(PARETO_CRITERIA.map(c => [c.key, false]));
+let paretoInferenceTier = 'any';
 let _lastFilteredModels = [];
 
-function paretoPointsForMode(models) {
+function paretoPointsForCriteria(models, criteria, tier) {
+  const activeCriteria = criteria || paretoCriteria;
+  const activeTier = tier || paretoInferenceTier;
+  const hasCriteria = PARETO_CRITERIA.some(c => activeCriteria[c.key]) || activeTier !== 'any';
   const points = [];
   for (const m of models || []) {
     const quality = getQualityValue(m);
     if (quality === null) continue;
     let blendedEUR = null;
     let providerId = null;
-    if (paretoMode === 'sovereign') {
-      const best = getCheapestSovereignBlendedEUR(m);
+    if (hasCriteria) {
+      const best = getCheapestQualifyingBlendedEUR(m, activeCriteria, activeTier);
+      if (!best) continue;
+      blendedEUR = best.blendedEUR;
+      providerId = best.providerId;
+    } else if (onlyNoTraining || retentionFilter) {
+      // Privacy quick filters narrow the offers themselves — price from the
+      // cheapest still-active offer, not the baked all-offers basis.
+      const best = getCheapestBlendedEURForFlags(m, []);
       if (!best) continue;
       blendedEUR = best.blendedEUR;
       providerId = best.providerId;
@@ -1457,11 +1591,11 @@ function showParetoTooltip(dot, point, isFrontier, dominators) {
   const tip = document.getElementById('pareto-tooltip');
   const card = document.getElementById('pareto-card');
   if (!tip || !card) return;
-  const isSovereignMode = paretoMode === 'sovereign';
+  const hasCriteria = PARETO_CRITERIA.some(c => paretoCriteria[c.key]) || paretoInferenceTier !== 'any';
   const providerName = point.providerId ? (PROVIDER_DISPLAY_NAMES[point.providerId] || point.providerId) : null;
-  const costLine = isSovereignMode && providerName
-    ? `${formatCurrency(point.cost)}/1M blended · ${providerName} (EU-Sovereign)`
-    : `${formatCurrency(point.cost)}/1M blended (cheapest EU offer)`;
+  const costLine = hasCriteria && providerName
+    ? `${formatCurrency(point.cost)}/1M blended · ${providerName} (qualifying offer)`
+    : `${formatCurrency(point.cost)}/1M blended (cheapest board offer)`;
   const statusLine = isFrontier
     ? '<div class="pt-status">★ Pareto frontier — undominated</div>'
     : `<div class="pt-status is-dom">Dominated by ${escapeHtml((dominators || []).slice(0, 2).join(', '))}</div>`;
@@ -1490,34 +1624,58 @@ function renderParetoChart(models) {
   if (!stage) return;
   const note = document.getElementById('pareto-note');
   hideParetoTooltip();
-  document.querySelectorAll('#pareto-mode button[data-pareto-mode]').forEach(button => {
-    const active = button.dataset.paretoMode === paretoMode;
+  const enabledCriteria = PARETO_CRITERIA.filter(c => paretoCriteria[c.key]);
+  const hasCriteria = enabledCriteria.length > 0 || paretoInferenceTier !== 'any';
+  const strictPresetOn = enabledCriteria.length === PARETO_CRITERIA.length && paretoInferenceTier === 'sovereign';
+  const criteriaNames = [
+    paretoCriteria.providerHosting ? 'EU provider & hosting' : null,
+    PARETO_INFERENCE_TIERS[paretoInferenceTier] ? PARETO_INFERENCE_TIERS[paretoInferenceTier].label : null,
+    paretoCriteria.modelType ? 'EU/open-weights model' : null
+  ].filter(Boolean).join(', ');
+  document.querySelectorAll('#pareto-criteria button[data-pareto-criterion]').forEach(button => {
+    const active = !!paretoCriteria[button.dataset.paretoCriterion];
+    button.classList.toggle('is-active', active);
+    button.setAttribute('aria-pressed', String(active));
+  });
+  const cycleBtn = document.getElementById('pareto-inference-cycle');
+  if (cycleBtn) {
+    const tierInfo = PARETO_INFERENCE_TIERS[paretoInferenceTier] || PARETO_INFERENCE_TIERS.any;
+    const currentEl = document.getElementById('pareto-inference-current');
+    if (currentEl) currentEl.textContent = tierInfo.short;
+    // Always highlighted: a tier is always selected (Global is a selection too).
+    cycleBtn.classList.add('is-active');
+    cycleBtn.removeAttribute('aria-pressed');
+    const nextKey = PARETO_TIER_ORDER[(PARETO_TIER_ORDER.indexOf(paretoInferenceTier) + 1) % PARETO_TIER_ORDER.length];
+    const nextLabel = PARETO_INFERENCE_TIERS[nextKey].label || 'Global Inference (no inference requirement)';
+    cycleBtn.setAttribute('aria-label', `Inference tier: ${tierInfo.label || 'Global Inference (no inference requirement)'}. Activate to cycle to ${nextLabel}.`);
+  }
+  document.querySelectorAll('#pareto-presets button[data-pareto-preset]').forEach(button => {
+    const active = button.dataset.paretoPreset === 'sovereign' ? strictPresetOn : !hasCriteria;
     button.classList.toggle('is-active', active);
     button.setAttribute('aria-pressed', String(active));
   });
 
-  const isSovereignMode = paretoMode === 'sovereign';
   const cur = selectedCurrency === 'USD' ? 'USD' : 'EUR';
-  const xLabel = isSovereignMode
-    ? `Cheapest EU-Sovereign blended list price (${cur}/1M tokens, log scale)`
-    : `Cheapest EU blended list price (${cur}/1M tokens, log scale)`;
-  const points = paretoPointsForMode(models);
+  const xLabel = hasCriteria
+    ? `Cheapest qualifying blended list price (${cur}/1M tokens, log scale)`
+    : `Cheapest board blended list price (${cur}/1M tokens, log scale)`;
+  const points = paretoPointsForCriteria(models, paretoCriteria, paretoInferenceTier);
   const { frontier, frontierIds, dominatedBy } = paretoAnalysis(points);
 
   if (!points.length) {
     stage.innerHTML = '<div class="pareto-empty">No rated models to plot for these filters.</div>';
     if (note) {
-      note.textContent = isSovereignMode
-        ? 'No visible model has both a deggo Quality score and an EU-Sovereign offer. Switch back to All EU offers to plot the full rated set.'
-        : 'No visible model has both a deggo Quality score and a blended EU price. Loosen the filters to plot rated models.';
+      note.textContent = hasCriteria
+        ? 'No visible model has both a deggo Quality score and an offer meeting the selected criteria. Disable a criterion (or the strict preset) to widen the chart.'
+        : 'No visible model has both a deggo Quality score and a blended board price. Loosen the filters to plot rated models.';
     }
     return;
   }
 
   if (note) {
-    note.textContent = isSovereignMode
-      ? 'Further left means cheaper at your cheapest EU-Sovereign offer; higher means better deggo quality. Click any dot to open the model details.'
-      : 'Further left means cheaper at the cheapest EU offer (the same blended price behind EUR Value); higher means better deggo quality. Click any dot to open the model details.';
+    note.textContent = hasCriteria
+      ? `Further left means cheaper at the cheapest offer meeting: ${criteriaNames}. Higher means better deggo quality. Click any dot to open the model details.`
+      : 'Further left means cheaper at the cheapest board offer (the same blended price behind EUR Value); higher means better deggo quality. Click any dot to open the model details.';
   }
 
   const W = 920;
@@ -1667,7 +1825,7 @@ function renderParetoChart(models) {
   }).join('');
 
   const frontierNames = frontier.map(p => paretoShortLabel(p.name)).join(', ');
-  stage.innerHTML = `<svg class="pareto-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${escapeHtml(`Pareto chart of deggo Quality versus blended EU list price (${frontier.length} frontier models: ${frontierNames})`)}">`
+  stage.innerHTML = `<svg class="pareto-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${escapeHtml(`Pareto chart of deggo Quality versus blended board-offer list price (${frontier.length} frontier models: ${frontierNames})`)}">`
     + gridSvg
     + sweetSpotSvg
     + `<line class="pareto-axis" x1="${pad.left}" y1="${pad.top}" x2="${pad.left}" y2="${pad.top + ph}"/>`
@@ -1768,37 +1926,63 @@ function euSovereignFlags(modelObj, providerId, rawModelId) {
     : {};
   const usHostingRe = /aws|azure|gcp|google cloud|microsoft|bedrock|cloudflare/i;
   const hostingDetail = (sov.details?.hosting?.detail) || (sovMeta.hosting && sovMeta.hosting.detail) || '';
-  const isUSHosting = sov.hosting === 'eu' && (usHostingRe.test(hostingDetail) || /^(opper|requesty)$/.test(providerId) || (hostingDetail.includes('Stockholm') && hostingDetail.includes('AWS')));
-  const isHostingSovereign = !!(sovMeta.jurisdiction && sovMeta.jurisdiction.inEu && sov.hosting === 'eu' && !isUSHosting);
+  // Atomic criteria (also exposed individually for the Pareto chart's
+  // per-criterion toggles; all six together are exactly EU-Sovereign).
+  const jurisdictionEu = !!(sovMeta.jurisdiction && sovMeta.jurisdiction.inEu);
+  const hostingEu = sov.hosting === 'eu';
+  const hostingSignalUS = usHostingRe.test(hostingDetail) || /^(opper|requesty)$/.test(providerId) || (hostingDetail.includes('Stockholm') && hostingDetail.includes('AWS'));
+  const hostingNonUS = !hostingSignalUS;
+  const isUSHosting = hostingEu && hostingSignalUS;
+  const isHostingSovereign = jurisdictionEu && hostingEu && hostingNonUS;
   const usInferenceRe = /aws|bedrock|azure|gcp|vertex|fireworks|xai|openai|anthropic|google/i;
   const regionDetail = (sov.details?.region?.detail) || (sovMeta.region && sovMeta.region.detail) || '';
   const creatorIsUS = /^(openai|anthropic|google|amazon|microsoft|xai|perplexity|meta|nousresearch|cohere|writer)$/i.test(modelObj.creator || '');
-  const isUSInferenceEU = sov.region === 'eu' && (
-    usInferenceRe.test(regionDetail) ||
-    creatorIsUS ||
-    (providerId === 'requesty' && /bedrock|azure|vertex/i.test(rawModelId || ''))
-  );
+  const inferenceEu = sov.region === 'eu';
+  const inferenceSignalUS = usInferenceRe.test(regionDetail) || creatorIsUS || (providerId === 'requesty' && /bedrock|azure|vertex/i.test(rawModelId || ''));
+  const inferenceNonUS = !inferenceSignalUS;
+  const isUSInferenceEU = inferenceEu && inferenceSignalUS;
   const isEuropeanModel = /^(mistral ai)$/i.test(modelObj.creator || '');
   const isOpenWeightsModel = /llama|qwen|deepseek|gemma|mistral|mixtral|ministral|codestral|voxtral|devstral|pixtral|glm|kimi|granite|command|hermes|minicpm|phi|falcon|bloom|openbmb|nous/i.test((modelObj.id || '').toLowerCase()) || /^(meta|mistral ai|alibaba cloud|deepseek|moonshot ai|zhipu ai|cohere|ibm|nousresearch|swiss ai|tencent|xiaomi|nvidia)$/i.test(modelObj.creator || '');
-  const isSovereign = !!(sovMeta.jurisdiction && sovMeta.jurisdiction.inEu && sov.hosting === 'eu' && !isUSHosting && sov.region === 'eu' && !isUSInferenceEU && (isEuropeanModel || isOpenWeightsModel));
-  return { isUSHosting, isHostingSovereign, isUSInferenceEU, isSovereign };
+  const europeanOrOpenWeights = isEuropeanModel || isOpenWeightsModel;
+  const isSovereign = jurisdictionEu && hostingEu && hostingNonUS && inferenceEu && inferenceNonUS && europeanOrOpenWeights;
+  return { isUSHosting, isHostingSovereign, isUSInferenceEU, isSovereign, jurisdictionEu, hostingEu, hostingNonUS, inferenceEu, inferenceNonUS, europeanOrOpenWeights };
 }
 
-// Cheapest EU-Sovereign blended list price ((in+out)/2, EUR/1M, same offer) for
-// the Pareto chart's sovereign mode. EUR Value itself stays on the cheapest
-// EU offer overall (pipeline-baked blendedEUR); this is a chart-only basis.
-function getCheapestSovereignBlendedEUR(m) {
+// Cheapest blended list price ((in+out)/2, EUR/1M, same offer) among offers
+// passing every required atomic flag. EUR Value itself stays on the cheapest
+// EU offer overall (pipeline-baked blendedEUR); this is chart-only.
+function getCheapestBlendedEURForFlags(m, requiredFlags) {
   let best = null;
-  for (const [providerId, offer] of Object.entries(m.offers || {})) {
+  for (const [providerId, offer] of getActiveOffers(m)) {
     const norm = m.normalizedOffers && m.normalizedOffers[providerId];
-    if (!euSovereignFlags(m, providerId, norm && norm.rawModelId).isSovereign) continue;
+    const flags = euSovereignFlags(m, providerId, norm && norm.rawModelId);
+    if (!requiredFlags.every(f => flags[f])) continue;
     const inEUR = getOfferInputCost(providerId, offer, 'EUR');
     const outEUR = getOfferOutputCost(providerId, offer, 'EUR');
     if (inEUR === null || outEUR === null) continue;
     const blendedEUR = (inEUR + outEUR) / 2;
+    if (!(blendedEUR > 0)) continue; // zero price = no pricing (updater rule), never a chart basis
     if (best === null || blendedEUR < best.blendedEUR) best = { blendedEUR, providerId };
   }
   return best;
+}
+
+function getCheapestQualifyingBlendedEUR(m, criteria, tier) {
+  const tierFlags = (PARETO_INFERENCE_TIERS[tier] || PARETO_INFERENCE_TIERS.any).flags;
+  const requiredFlags = [
+    ...PARETO_CRITERIA.filter(c => criteria && criteria[c.key]).flatMap(c => c.flags),
+    ...tierFlags
+  ];
+  if (!requiredFlags.length) return null;
+  return getCheapestBlendedEURForFlags(m, requiredFlags);
+}
+
+// Badge-strict EU-Sovereign (all six atomics, incl. non-US operators) — the
+// modal badge definition. The chart's Strict EU preset is intentionally
+// weaker (location + model type only); this helper keeps the badge-strict
+// basis available and testable.
+function getCheapestSovereignBlendedEUR(m) {
+  return getCheapestBlendedEURForFlags(m, ['jurisdictionEu', 'hostingEu', 'hostingNonUS', 'inferenceEu', 'inferenceNonUS', 'europeanOrOpenWeights']);
 }
 
 // Shared per-offer computation for detail-modal cards (EU providers and the
@@ -2656,6 +2840,45 @@ function setupUIEventListeners() {
     });
   }
 
+  // 2d. Training / retention quick filters (per-offer sovereignty policies;
+  // see getActiveOffers — unknown never passes a restrictive filter)
+  const trainFilter = document.getElementById('filter-train');
+  if (trainFilter) {
+    trainFilter.addEventListener('change', (e) => {
+      onlyNoTraining = e.target.value === 'no';
+      syncPrivacyQuickButtons();
+      applyFiltersAndRender();
+    });
+  }
+  const retentionSelect = document.getElementById('filter-retention');
+  if (retentionSelect) {
+    retentionSelect.addEventListener('change', (e) => {
+      retentionFilter = e.target.value;
+      syncPrivacyQuickButtons();
+      applyFiltersAndRender();
+    });
+  }
+  const trainBtn = document.getElementById('filter-train-btn');
+  if (trainBtn) {
+    trainBtn.addEventListener('click', () => {
+      onlyNoTraining = !onlyNoTraining;
+      if (trainFilter) trainFilter.value = onlyNoTraining ? 'no' : '';
+      syncPrivacyQuickButtons();
+      applyFiltersAndRender();
+    });
+  }
+  const retentionBtn = document.getElementById('filter-retention-btn');
+  if (retentionBtn) {
+    retentionBtn.addEventListener('click', () => {
+      // Toggle between zero-retention and any; from a fine-grained dropdown
+      // state (le30/le60/le90) the button first switches to zdr.
+      retentionFilter = retentionFilter === 'zdr' ? '' : 'zdr';
+      if (retentionSelect) retentionSelect.value = retentionFilter;
+      syncPrivacyQuickButtons();
+      applyFiltersAndRender();
+    });
+  }
+
   document.querySelectorAll('.cache-chip').forEach(chip => {
     chip.addEventListener('click', () => {
       const share = parseFloat(chip.dataset.share);
@@ -2694,11 +2917,33 @@ function setupUIEventListeners() {
     });
   }
 
-  // Pareto chart: cost-basis toggle + collapse (default open)
-  document.querySelectorAll('#pareto-mode button[data-pareto-mode]').forEach(button => {
+  // Pareto header controls: per-criterion sovereignty toggles + inference
+  // cycle + presets + collapse (default open). The criteria/tier/preset
+  // buttons drive the TABLE as well as the chart (via getActiveOffers), so
+  // they re-run the full filter pipeline; collapse only re-renders the chart.
+  document.querySelectorAll('#pareto-criteria button[data-pareto-criterion]').forEach(button => {
     button.addEventListener('click', () => {
-      paretoMode = button.dataset.paretoMode === 'sovereign' ? 'sovereign' : 'all';
-      renderParetoChart(_lastFilteredModels);
+      const key = button.dataset.paretoCriterion;
+      if (Object.prototype.hasOwnProperty.call(paretoCriteria, key)) {
+        paretoCriteria[key] = !paretoCriteria[key];
+        applyFiltersAndRender();
+      }
+    });
+  });
+  const paretoCycleBtn = document.getElementById('pareto-inference-cycle');
+  if (paretoCycleBtn) {
+    paretoCycleBtn.addEventListener('click', () => {
+      const idx = PARETO_TIER_ORDER.indexOf(paretoInferenceTier);
+      paretoInferenceTier = PARETO_TIER_ORDER[(idx + 1) % PARETO_TIER_ORDER.length] || 'any';
+      applyFiltersAndRender();
+    });
+  }
+  document.querySelectorAll('#pareto-presets button[data-pareto-preset]').forEach(button => {
+    button.addEventListener('click', () => {
+      const on = button.dataset.paretoPreset === 'sovereign';
+      for (const c of PARETO_CRITERIA) paretoCriteria[c.key] = on;
+      paretoInferenceTier = on ? 'sovereign' : 'any';
+      applyFiltersAndRender();
     });
   });
   const paretoCollapse = document.getElementById('pareto-collapse');
@@ -2764,6 +3009,17 @@ function setupUIEventListeners() {
       onlyCachingProviders = false;
       const cacheOnlyEl = document.getElementById('filter-cache-only');
       if (cacheOnlyEl) cacheOnlyEl.checked = false;
+      // Training / retention — any
+      onlyNoTraining = false;
+      retentionFilter = '';
+      const trainEl = document.getElementById('filter-train');
+      if (trainEl) trainEl.value = '';
+      const retentionEl = document.getElementById('filter-retention');
+      if (retentionEl) retentionEl.value = '';
+      syncPrivacyQuickButtons();
+      // Pareto sovereignty criteria/tier — back to All models / Global
+      for (const c of PARETO_CRITERIA) paretoCriteria[c.key] = false;
+      paretoInferenceTier = 'any';
       // Cost price filters — full range
       costFilterRanges.input = { min: 0, max: Infinity, scaleMax: Infinity };
       costFilterRanges.output = { min: 0, max: Infinity, scaleMax: Infinity };

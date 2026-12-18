@@ -38,12 +38,12 @@ EuroInference is a static, browser-based comparison dashboard for people evaluat
 
 ## Highlights
 
-- Compare model families across Cortecs, Eden AI, EURouter, GreenPT, Mammouth AI, Mistral AI, Opper AI, and Requesty AI.
+- Compare model families across Cortecs, Eden AI, EURouter, GreenPT, Mammouth AI, Mistral AI, Mistral AI Regional, Opper AI, and Requesty AI.
 - Group provider-specific IDs into normalized model families and creator names.
 - Switch between EUR and USD views using the generated Frankfurter/ECB reference rate.
-- Sort by **Quality Score** (from [models.deggo.fyi](https://models.deggo.fyi/docs); the scoring version is read from the feed at build time into `DEGGO_META`, see [Methodology](METHODOLOGY.md)) and **EUR Value Score** (Quality × EU affordability over cheapest EU blended *list price*: `(input + output)/2` from the single cheapest EU offer, same offer — not workload- or cache-adjusted, higher is better; `affordability = 1/(1+log10(1+blended·8)·0.45)`; deliberately our own EU-priced heuristic, not deggo's Value/per-task cost).
-- Explore the **Pareto frontier** chart above the table: Quality vs. the same blended EU price, with an EU-Sovereign-only toggle; click any dot for the model details.
-- Search and filter by model, creator, provider, minimum context window, release date, deduplication (latest 2 per family), input/output price, and caching-capable providers.
+- Sort by **Quality Score** (from [models.deggo.fyi](https://models.deggo.fyi/docs); the scoring version is read from the feed at build time into `DEGGO_META`, see [Methodology](METHODOLOGY.md); models without a quality match always sort below rated ones, newest first) and **EUR Value Score** (Quality × EU affordability over cheapest EU blended *list price*: `(input + output)/2` from the single cheapest EU offer, same offer — not workload- or cache-adjusted, higher is better; `affordability = 1/(1+log10(1+blended·8)·0.45)`; deliberately our own EU-priced heuristic, not deggo's Value/per-task cost).
+- Explore the **Pareto frontier** chart above the table: Quality vs. the same blended board price, with sovereignty criterion buttons (provider/hosting, inference tier, model type) that filter the chart *and* the table; ★ marks frontier models in the table; click any dot for the model details.
+- Search and filter by model, creator, provider, minimum context window, release date, deduplication (latest 2 per family), input/output price, caching-capable providers, and training/retention policies (no-training only — on by default; zero retention or ≤30/60/90 days — per offer, unknown never passes).
 - Estimate the cost of a representative workload with configurable input and output token counts.
 - Model prompt-caching economics in the workload estimate with configurable cached-input share and reuse assumptions (Chat/RAG/Coding Agent presets — Coding Agent 93% is the default); filter for caching-capable providers ([methodology](METHODOLOGY.md)).
 - Inspect provider offers, context limits, capabilities, modalities, regions, and additional model metadata (weights, release date via models.dev when matched) plus Quality (deggo), EUR Value (EuroInference heuristic) and card-only independent cross-checks (CursorBench/DeepSWE/Epoch ECI via deggo, reference only) in the detail modal.

@@ -10,9 +10,11 @@ EuroInference compares the same AI model across European providers. Prices are p
 * **Workload Cost** — what you'd actually pay for your token counts, with your caching settings. Cheapest offer wins.
 * **Quality** — deggo Quality {{DEGGO_QUALITY_VERSION}} (0–100) via [models.deggo.fyi](https://models.deggo.fyi).
 * **EUR Value** — quality per euro at list price: `Quality × affordability`, where `blended = (input + output)/2` *from the single cheapest EU offer* (the offer with minimal `(in+out)/2`; input and output are taken together, not mixed across providers) and `affordability = 1/(1+log10(1+blended·8)·0.45)` — `8` and `0.45` are heuristic scaling (log-dampened per Weber-Fechner) chosen to spread Value across our price range, not fitted to demand data. Higher = more quality for the money. Not affected by the workload sliders.
-* **Pareto frontier** (chart above the table, below the filters) — no single score can know your hard requirements, so the chart plots the raw trade-off instead: Quality (up) against the same blended EU price behind EUR Value (left = cheaper). Models on the line are *unbeatable* — nothing visible is both smarter and cheaper. Click any dot for the full provider comparison.
+* **Pareto frontier** (chart above the table, below the filters) — no single score can know your hard requirements, so the chart plots the raw trade-off instead: Quality (up) against the same blended board price behind EUR Value (left = cheaper). Models on the line are *unbeatable* — nothing visible is both smarter and cheaper. Click any dot for the full provider comparison.
 
 Switching EUR/USD only converts the displayed numbers — rankings stay on EUR prices.
+
+Models without a Quality match show `?` and always sort *below* rated models in the Quality, EUR Value and Context columns — in both sort directions (unknown is not worst). Among themselves they are ordered newest first, then cheapest workload.
 
 ## Workload Cost in one line
 
@@ -32,9 +34,10 @@ Turn off *prompt caching* and `p_eff = base`.
 
 One number can never encode *your* constraints — a sovereignty requirement, a context minimum, a budget ceiling. The frontier chart therefore shows the trade-off itself, for exactly the models your filters currently show:
 
-* **Left = cheaper, up = smarter.** Horizontal position is the blended list price `(input + output)/2` of the cheapest EU offer (per 1M tokens, log scale) — the same price behind EUR Value, so the chart and the Value column never disagree. The **EU-Sovereign only** toggle re-prices every model at its cheapest EU-Sovereign offer instead; models without one drop out of that view.
+* **Left = cheaper, up = smarter.** Horizontal position is the blended list price `(input + output)/2` of the cheapest board-provider offer (per 1M tokens, log scale) — the same price behind EUR Value, so the chart and the Value column never disagree. The sovereignty buttons above the chart let you require individual criteria — EU provider & hosting, European/open-weights model, and a cycling inference-tier button (Global Inference → EU Data Centre Inference → EU-Sovereign Inference; Global Inference means no inference requirement — the cheapest board offer wherever it runs — the middle tier is the EU(US) badge tier, the last excludes it) — and each model is then priced at its cheapest offer meeting the enabled criteria, dropping out if it has none. The same buttons also narrow the table: only offers meeting the enabled criteria are shown and priced there (a model drops out when none qualify). With none enabled the chart uses the All-models basis above; with all enabled it is the *Strict EU* view (presets: *All models* / *Strict EU*). Strict EU is sparse by design: most European gateways route inference globally or via US sub-processors, and closed US models never qualify. (The modal badge's EU(US) vs EU-Sovereign distinction applies in full there; in the chart it enters only via the EU-Sovereign inference tier.)
 * **The line is the shortlist.** A model on the solid line cannot be beaten on both axes by any other visible model. Dots below/right of it are *dominated* — hover one to see by whom. The shaded top-left box marks the better-than-median half on both axes.
-* **Click any dot** to open the usual detail view with every provider offer, cache rate and sovereignty row.
+* **Click any dot** to open the usual detail view (offers limited by your current filters, with cache rates and sovereignty rows).
+* **In the table**, frontier models carry a ★ and a left accent bar, computed on the same criteria/tier basis as the chart, so the shortlist stays visible while you scroll the offers below the chart. The marking follows your current filters, like the chart.
 
 ## Caching in practice
 
@@ -57,6 +60,8 @@ The **OpenRouter** card in the detail view is a non-EU reference for comparison 
 ## Sovereignty badges
 
 Each provider card shows six rows — **Jurisdiction · Retention · Training · Hosting · Inference · Routing** — with a short badge plus a hover tooltip that quotes the source sentence from `config/sovereignty.json` (or a per-listing API signal). `? Unknown` means the provider doesn't publish that fact — we never fabricate it.
+
+The **Training** and **Retention** quick filters in the filter panel narrow *offers* by these published policies (like the caching-only filter): a model stays when at least one offer qualifies, prices then come from qualifying offers only, and unknown policy never passes a restrictive filter. *No training only* is on by default — the page never shows a training-on-data offer unless you turn it off (the dropdowns and the Pareto-header toggle buttons stay in sync). Retention offers *Zero retention only* and *≤ 30/60/90 days* (zero-retention counts as within any day limit).
 
 **Jurisdiction** — legal home of the gateway operator. `🇫🇷🇪🇺 France` / `🇳🇱🇪🇺 Netherlands` = EU member (GDPR, EU enforcement), `🇬🇧 United Kingdom` / `🇺🇸 United States` = non-EU. Flag + `🇪🇺` when `inEu: true`.
 

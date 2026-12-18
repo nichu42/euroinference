@@ -4,7 +4,7 @@
 
 ## Live dashboard
 
-- [EuroInference dashboard](https://euroinference.eu/): filter by model, creator, provider, context, release date, price, and caching support; sort by Value, Quality, context, and workload cost.
+- [EuroInference dashboard](https://euroinference.eu/): filter by model, creator, provider, context, release date, price, caching support, training, and retention; sort by Value, Quality, context, and workload cost. A Pareto frontier chart above the table (sovereignty criteria buttons also filter the table) plots Quality vs. blended price.
 
 ## Docs
 

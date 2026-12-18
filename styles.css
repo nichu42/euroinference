@@ -1938,6 +1938,9 @@ table.models-table th:hover {
 .pareto-toggle button:hover { color: var(--text-main); }
 .pareto-toggle button.is-active { background: var(--savings-color); color: var(--bg-color); font-weight: 700; }
 .pareto-toggle button:focus-visible { outline: 1px solid var(--savings-color); outline-offset: 2px; }
+.pareto-criteria { flex-wrap: wrap; }
+.pareto-presets { flex: none; }
+.pareto-separator { flex: none; width: 1px; align-self: stretch; background: var(--border-color); }
 .pareto-collapse-btn { margin-left: auto; padding: 6px 12px; background: transparent; border: 1px solid var(--border-color); border-radius: 999px; color: var(--text-muted); font-size: 12px; font-family: var(--font-body); cursor: pointer; }
 .pareto-collapse-btn:hover { color: var(--text-main); border-color: var(--savings-color); }
 .pareto-collapse-btn:focus-visible { outline: 1px solid var(--savings-color); outline-offset: 2px; }
@@ -1969,6 +1972,7 @@ table.models-table th:hover {
 .pareto-note { margin: 12px 0 0; max-width: none; text-wrap: pretty; color: var(--text-muted); font-size: 0.82rem; line-height: 1.5; }
 .pareto-empty { padding: 28px 16px; text-align: center; color: var(--text-muted); font-size: 13px; }
 @media (max-width: 720px) {
+  .pareto-separator { display: none; }
   .pareto-toggle { width: 100%; }
   .pareto-toggle button { flex: 1; }
   .pareto-collapse-btn { margin-left: 0; }
@@ -2094,6 +2098,24 @@ table.models-table tr:hover td {
 
 table.models-table tr.clickable-row {
   cursor: pointer;
+}
+
+/* Pareto frontier row marking: accent bar (transparent by default so rows
+   never shift) + star in the name cell. Colour is var(--savings-color):
+   EU yellow in dark, sky blue in light — never colour-only (star + text). */
+table.models-table td:first-child {
+  border-left: 3px solid transparent;
+}
+table.models-table tr.is-pareto td:first-child {
+  border-left-color: var(--savings-color);
+}
+.pareto-star {
+  color: var(--savings-color);
+  font-size: 0.85em;
+}
+.pareto-legend {
+  font-size: 0.72rem;
+  color: var(--text-muted);
 }
 
 table.models-table tr.clickable-row:hover td {

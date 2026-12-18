@@ -190,6 +190,23 @@
                 </div>
               </label>
               <label class="workload-field">
+                <span class="workload-label">Training</span>
+                <select id="filter-train" class="header-filter-select" title="Only providers that state they do not train on your data (unknown never passes)">
+                  <option value="">Any training</option>
+                  <option value="no" selected>No training only</option>
+                </select>
+              </label>
+              <label class="workload-field">
+                <span class="workload-label">Retention</span>
+                <select id="filter-retention" class="header-filter-select" title="Provider retention policy — a model stays if at least one offer meets it (unknown never passes)">
+                  <option value="">Any retention</option>
+                  <option value="zdr">Zero retention only</option>
+                  <option value="le30">≤ 30 days</option>
+                  <option value="le60">≤ 60 days</option>
+                  <option value="le90">≤ 90 days</option>
+                </select>
+              </label>
+              <label class="workload-field">
                 <span class="workload-label">Min context (tokens)</span>
                 <input type="number" id="filter-context-size" min="0" step="1024" value="32000" placeholder="Min tokens" class="header-filter-input" title="Show models with at least this many context tokens">
               </label>
@@ -299,9 +316,20 @@
         <section class="pareto-section" id="pareto" data-theme-step aria-labelledby="pareto-title">
           <div class="pareto-head">
             <h2 id="pareto-title"><abbr class="pareto-abbr" tabindex="0" title="Named after economist Vilfredo Pareto, who studied trade-offs where you cannot improve one thing without giving up another. A Pareto frontier highlights the unbeatable choices: no other visible model is both smarter AND cheaper than a model on the line. Every dot below or to the right of the line is beaten on both quality and price by at least one model on the line.">Pareto frontier</abbr></h2>
-            <div class="pareto-toggle" id="pareto-mode" role="group" aria-label="Pareto cost basis">
-              <button type="button" data-pareto-mode="all" class="is-active" aria-pressed="true">All EU offers</button>
-              <button type="button" data-pareto-mode="sovereign" aria-pressed="false">EU-Sovereign only</button>
+            <div class="pareto-toggle pareto-presets" id="pareto-presets" role="group" aria-label="Sovereignty presets">
+              <button type="button" data-pareto-preset="all" class="is-active" aria-pressed="true" title="No sovereignty criteria: every rated model at its cheapest board-provider offer (the EUR Value basis)">All models</button>
+              <button type="button" data-pareto-preset="sovereign" aria-pressed="false" title="All criteria on: EU provider &amp; hosting + EU inference + EU/open-weights model (chart definition; the modal sovereign badge additionally requires non-US operators)">Strict EU</button>
+            </div>
+            <span class="pareto-separator" aria-hidden="true"></span>
+            <div class="pareto-toggle pareto-criteria" id="pareto-criteria" role="group" aria-label="Sovereignty criteria (toggle each on/off; chart prices models at the cheapest offer meeting the enabled criteria)">
+              <button type="button" data-pareto-criterion="providerHosting" aria-pressed="false" title="Provider is EU-domiciled (jurisdiction) and the gateway/hosting is in the EU">EU provider &amp; hosting</button>
+              <button type="button" id="pareto-inference-cycle" class="is-active" aria-label="Inference tier: Global Inference (no inference requirement). Activate to cycle to EU Data Centre Inference." title="Click to cycle the inference tier: Global Inference (no requirement) → EU Data Centre Inference (incl. US operators) → EU-Sovereign Inference → back to Global Inference"><span id="pareto-inference-current">Global Inference</span></button>
+              <button type="button" data-pareto-criterion="modelType" aria-pressed="false" title="European model, or open-weights model">EU/open-weights model</button>
+            </div>
+            <span class="pareto-separator" aria-hidden="true"></span>
+            <div class="pareto-toggle pareto-privacy" id="pareto-privacy" role="group" aria-label="Training and retention quick filters (synced with the filter-panel dropdowns)">
+              <button type="button" id="filter-train-btn" class="is-active" aria-pressed="true" title="Quick toggle synced with the Training dropdown (on by default): only providers that state they do not train on your data">No training only</button>
+              <button type="button" id="filter-retention-btn" aria-pressed="false" title="Quick toggle synced with the Retention dropdown: switches between zero-retention only and any retention (use the dropdown for ≤30/60/90 days)">Zero retention only</button>
             </div>
             <button type="button" class="pareto-collapse-btn" id="pareto-collapse" aria-expanded="true" aria-controls="pareto-card">Hide chart</button>
           </div>
@@ -310,7 +338,7 @@
             <div class="pareto-tooltip" id="pareto-tooltip" hidden></div>
             <noscript><p class="pareto-note">Enable JavaScript to explore the interactive Pareto frontier chart.</p></noscript>
           </div>
-          <p class="pareto-note" id="pareto-note">Further left means cheaper at the cheapest EU offer (the same blended price behind EUR Value); higher means better deggo quality. Click any dot to open the model details.</p>
+          <p class="pareto-note" id="pareto-note">Further left means cheaper at the cheapest board offer (the same blended price behind EUR Value); higher means better deggo quality. Click any dot to open the model details.</p>
         </section>
 
         <!-- Explorer Table -->
@@ -318,6 +346,7 @@
           <div class="update-warning" id="update-warning" role="status" hidden></div>
           <div class="table-toolbar">
             <span id="model-count-display" class="table-count" aria-live="polite">… shown</span>
+            <span class="pareto-legend" id="pareto-legend" hidden><span class="pareto-star" aria-hidden="true">★</span> Pareto frontier</span>
             <button type="button" id="show-all-btn" class="show-all-btn" title="Clear all filters and show every model">Remove all filters</button>
           </div>
           <div class="table-wrapper">
