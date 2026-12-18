@@ -179,7 +179,7 @@ function buildPage({ title, body }) {
   <link rel="icon" type="image/webp" href="assets/logo_100px.webp">
   <link rel="apple-touch-icon" href="assets/logo_250px.webp">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="styles.css?v=20261205">
+  <link rel="stylesheet" href="styles.css?v=20261218">
   <script>
     const savedTheme = localStorage.getItem('euroinference-theme');
     document.documentElement.dataset.theme = savedTheme || (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
@@ -249,7 +249,19 @@ ${body}
 `;
 }
 
-const source = fs.readFileSync(sourcePath, 'utf8');
+// Live deggo scoring version (DEGGO_META in data.js) replaces the
+// {{DEGGO_QUALITY_VERSION}} token so the version never goes stale in docs.
+function deggoQualityVersionToken() {
+  try {
+    const dataJs = fs.readFileSync(path.join(rootDir, 'data.js'), 'utf8');
+    const match = dataJs.match(/"qualityVersion"\s*:\s*"(v\d[^"]*)"/);
+    return match ? match[1] : 'current';
+  } catch {
+    return 'current';
+  }
+}
+
+const source = fs.readFileSync(sourcePath, 'utf8').replaceAll('{{DEGGO_QUALITY_VERSION}}', deggoQualityVersionToken());
 const rendered = renderMarkdown(source);
 fs.writeFileSync(outputPath, buildPage(rendered), 'utf8');
 console.log(`Generated ${path.relative(rootDir, outputPath)} from ${path.relative(rootDir, sourcePath)}.`);

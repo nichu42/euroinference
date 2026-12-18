@@ -37,7 +37,7 @@
   <link rel="icon" type="image/webp" href="assets/logo_100px.webp">
   <link rel="apple-touch-icon" href="assets/logo_250px.webp">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="styles.css?v=20261205">
+  <link rel="stylesheet" href="styles.css?v=20261218">
   <script>
     const savedTheme = localStorage.getItem('euroinference-theme');
     document.documentElement.dataset.theme = savedTheme || (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
@@ -249,6 +249,7 @@
                     <button type="button" class="cache-chip" data-share="0" aria-pressed="false" title="No cached input assumed (plain chat workloads)">Chat 0%</button>
                     <button type="button" class="cache-chip" data-share="0.4" aria-pressed="false" title="40% of input tokens assumed cached (retrieval-style workloads)">RAG 40%</button>
                     <button type="button" class="cache-chip" data-share="0.8" aria-pressed="false" title="80% of input tokens assumed cached (agentic coding workloads)">Agentic 80%</button>
+                    <button type="button" class="cache-chip" data-share="0.93" aria-pressed="false" title="93% of input tokens assumed cached (2026 coding-agent traces: ~93% cache-read, ~5% cache-write; sets 50k input / 500 output tokens and 16× reuses)">Coding Agent 93%</button>
                   </div>
                   <label class="cache-reuse-field" title="Average number of times each cached context is re-read before expiry; amortizes cache-write premiums">
                     <span class="cache-label">Reuses</span>
@@ -256,6 +257,7 @@
                       <option value="2">2×</option>
                       <option value="4">4×</option>
                       <option value="8" selected>8×</option>
+                      <option value="16">16×</option>
                       <option value="Infinity">Steady state (∞)</option>
                     </select>
                   </label>
@@ -293,6 +295,25 @@
           </details>
         </section>
 
+        <!-- Pareto frontier: above the (long) table, below the filters, so it
+             stays reachable without scrolling hundreds of rows. -->
+        <section class="pareto-section" id="pareto" data-theme-step aria-labelledby="pareto-title">
+          <div class="pareto-head">
+            <h2 id="pareto-title"><abbr class="pareto-abbr" tabindex="0" title="Named after economist Vilfredo Pareto, who studied trade-offs where you cannot improve one thing without giving up another. A Pareto frontier highlights the unbeatable choices: no other visible model is both smarter AND cheaper than a model on the line. Every dot below or to the right of the line is beaten on both quality and price by at least one model on the line.">Pareto frontier</abbr></h2>
+            <div class="pareto-toggle" id="pareto-mode" role="group" aria-label="Pareto cost basis">
+              <button type="button" data-pareto-mode="all" class="is-active" aria-pressed="true">All EU offers</button>
+              <button type="button" data-pareto-mode="sovereign" aria-pressed="false">EU-Sovereign only</button>
+            </div>
+            <button type="button" class="pareto-collapse-btn" id="pareto-collapse" aria-expanded="true" aria-controls="pareto-card">Hide chart</button>
+          </div>
+          <div class="pareto-card" id="pareto-card">
+            <div class="pareto-stage" id="pareto-stage"></div>
+            <div class="pareto-tooltip" id="pareto-tooltip" hidden></div>
+            <noscript><p class="pareto-note">Enable JavaScript to explore the interactive Pareto frontier chart.</p></noscript>
+          </div>
+          <p class="pareto-note" id="pareto-note">Further left means cheaper at the cheapest EU offer (the same blended price behind EUR Value); higher means better deggo quality. Click any dot to open the model details.</p>
+        </section>
+
         <!-- Explorer Table -->
         <section data-theme-step>
           <div class="update-warning" id="update-warning" role="status" hidden></div>
@@ -307,7 +328,7 @@
                   <th class="sortable" data-sort="id" title="Model Name">Models <span class="sort-indicator"></span></th>
                   <th class="sortable" data-sort="creator" title="Creator / Lab">Labs <span class="sort-indicator"></span></th>
                   <th class="sortable active-sort" data-sort="value" title="EUR Value Score 0-100 — Quality × affordabilityEU (cheapest EU offer's (in+out)/2, same offer). Higher is better. affordability = 1/(1+log10(1+blended*8)*0.45).">Value <span class="sort-indicator">▼</span></th>
-                  <th class="sortable" data-sort="quality" title="Quality Score 0-100 — deggo Quality v4, via models.deggo.fyi. See models.deggo.fyi/docs for methodology. Higher is better.">Quality <span class="sort-indicator"></span></th>
+                  <th class="sortable" data-sort="quality" title="Quality Score 0-100 — deggo Quality, via models.deggo.fyi. See models.deggo.fyi/docs for methodology. Higher is better.">Quality <span class="sort-indicator"></span></th>
                   <th class="sortable" data-sort="context" title="Minimum Context Window across providers">Context <span class="sort-indicator"></span></th>
                   <th class="sortable" data-sort="input" title="Lowest Input Price per 1M tokens">Input <span class="sort-indicator"></span></th>
                   <th class="sortable" data-sort="output" title="Lowest Output Price per 1M tokens">Output <span class="sort-indicator"></span></th>
@@ -343,7 +364,7 @@
     <section class="seo-intro" aria-labelledby="seo-intro-heading" data-theme-step>
       <h2 id="seo-intro-heading">European LLM price comparison for GDPR-aligned AI infrastructure</h2>
       <p>EuroInference is an open-source, non-commercial dashboard that compares <strong>LLM prices, context windows, quality scores, and data-sovereignty badges</strong> across European AI providers: Cortecs, Eden AI, EURouter, GreenPT, Mammouth AI, Mistral AI, Mistral AI Regional, Opper AI, and Requesty AI. OpenRouter is shown as a greyed-out non-EU reference for price comparison only.</p>
-      <p>Each model family shows the cheapest input and output list price per 1M tokens, the minimum context window, a deggo Quality score, a EUR Value heuristic for quality per euro, and a cache-adjusted workload cost for your token assumptions. Detail cards expose per-offer prices, cache read/write rates, limits, capabilities, and six sovereignty rows — jurisdiction, retention, training, hosting, inference, and routing. Figures are net estimates excluding VAT, converted with periodic ECB reference rates. Data is refreshed <strong>twice daily</strong>; a failed provider refresh drops that provider per policy and the banner names the gap. See <a href="methodology.html" class="footer-link">Methodology</a> for sources and formulas, <a href="credits.html" class="footer-link">Credits</a> for attributions, and <a href="privacy.html" class="footer-link">Privacy / Impressum</a> for the no-tracking policy.</p>
+      <p>Each model family shows the cheapest input and output list price per 1M tokens, the minimum context window, a deggo Quality score, a EUR Value heuristic for quality per euro, and a cache-adjusted workload cost for your token assumptions. A Pareto frontier chart above the table plots Quality against the same blended EU price behind EUR Value (or the cheapest EU-Sovereign offer), so unbeatable quality-for-price trade-offs are visible without scrolling the full board. Detail cards expose per-offer prices, cache read/write rates, limits, capabilities, and six sovereignty rows — jurisdiction, retention, training, hosting, inference, and routing. Figures are net estimates excluding VAT, converted with periodic ECB reference rates. Data is refreshed <strong>twice daily</strong>; a failed provider refresh drops that provider per policy and the banner names the gap. See <a href="methodology.html" class="footer-link">Methodology</a> for sources and formulas, <a href="credits.html" class="footer-link">Credits</a> for attributions, and <a href="privacy.html" class="footer-link">Privacy / Impressum</a> for the no-tracking policy.</p>
     </section>
 
     <section class="seo-faq" aria-labelledby="seo-faq-heading" data-theme-step>

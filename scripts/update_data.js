@@ -457,7 +457,12 @@ async function run() {
   try {
     const res = await fetchWithRetry('https://models.deggo.fyi/api/models', {}, 'deggo');
     const json = await res.json();
-    deggoMeta = { updatedAt: json.updatedAt || new Date().toISOString(), source: 'https://models.deggo.fyi/docs' };
+    deggoMeta = {
+      updatedAt: json.updatedAt || new Date().toISOString(),
+      source: 'https://models.deggo.fyi/docs',
+      qualityVersion: (json.scoring && json.scoring.qualityVersion) || null,
+      valueVersion: (json.scoring && json.scoring.valueVersion) || null
+    };
     const rawModels = Array.isArray(json.models) ? json.models : (Array.isArray(json) ? json : []);
     let recommendModels = [];
     try {
@@ -524,9 +529,10 @@ async function run() {
     modelsDev: modelsDevCatalog,
     deggo: deggoCatalog
   });
-  // prefer updater's deggoMeta (has updatedAt from live feed) else unified fallback
+  // Merge the two deggo metas: updater provenance (updatedAt + scoring versions
+  // from the live feed) wins, unified count/formula survive as fallback.
   if (!deggoMeta && deggoMetaUnified) deggoMeta = deggoMetaUnified;
-  if (deggoMetaUnified && deggoMeta && deggoMeta.updatedAt) deggoMetaUnified.updatedAt = deggoMeta.updatedAt;
+  else if (deggoMeta && deggoMetaUnified) deggoMeta = { ...deggoMetaUnified, ...deggoMeta };
 
   // EUR Value pipeline calc — Quality × affordabilityEU over cheapest EU offer's (in+out)/2 (same offer, no browser calc)
   {
@@ -702,7 +708,7 @@ const UNIFIED_MODELS = ${outUnified};
 // the unified models; the browser merges both.
 const SOVEREIGNTY_META = ${JSON.stringify(sovereigntyMeta)};
 
-// Readable benchmarks catalog meta (models.deggo.fyi) — Quality v4 (deggo); EUR Value is EuroInference's heuristic
+// Readable benchmarks catalog meta (models.deggo.fyi) — Quality (deggo, version in DEGGO_META); EUR Value is EuroInference's heuristic
 // Blended price (in+out)/2 EUR/1M
 const DEGGO_META = ${JSON.stringify(deggoMeta)};
 `;
@@ -923,12 +929,49 @@ function buildGreenPTCatalog(rawModels) {
   });
 }
 
+// Card-only independent benchmark cross-checks exposed by deggo.
+// Never blended into Quality or EUR Value; shown in the model detail modal
+// when present, with direct source links (see CREDITS.md attribution).
+function extractCrossChecks(entry) {
+  if (!entry) return null;
+  const out = {};
+  if (entry.cursorBench && Number.isFinite(entry.cursorBench.score)) {
+    out.cursorBench = {
+      score: Number(entry.cursorBench.score.toFixed(1)),
+      version: entry.cursorBench.version || null,
+      sourceUrl: entry.cursorBench.sourceUrl || null
+    };
+  }
+  if (entry.deepSwe && Number.isFinite(entry.deepSwe.passAt1)) {
+    out.deepSwe = {
+      passAt1: Number((entry.deepSwe.passAt1 * 100).toFixed(1)),
+      meanCostUsd: Number.isFinite(entry.deepSwe.meanCostUsd) ? Number(entry.deepSwe.meanCostUsd.toFixed(3)) : null,
+      meanAgentSteps: Number.isFinite(entry.deepSwe.meanAgentSteps) ? Math.round(entry.deepSwe.meanAgentSteps) : null,
+      version: entry.deepSwe.version || null,
+      harness: entry.deepSwe.harness || null,
+      sourceUrl: entry.deepSwe.sourceUrl || null
+    };
+  }
+  if (entry.epochIntelligence && Number.isFinite(entry.epochIntelligence.value)) {
+    out.epochEci = {
+      score: Number(entry.epochIntelligence.value.toFixed(1)),
+      percentile: Number.isFinite(entry.epochIntelligence.percentile)
+        ? Math.round(entry.epochIntelligence.percentile * 100)
+        : null,
+      sourceUrl: entry.epochIntelligence.sourceUrl || null
+    };
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 // Build deggo catalog: use deggo's published Quality Score verbatim.
-// deggo's /api/models ships qualityValue (Quality v4, 0-100) directly, so we take it as-is.
+// deggo's /api/models ships qualityValue (0-100) directly, so we take it as-is.
 // We deliberately do NOT synthesize from raw sub-scores (intelligence/coding/agentic/correct/
-// incorrect) — that would redistribute deggo's proprietary blend without approval (see AGENTS.md).
-// Value is computed locally per EU cheapest offer (quality × EU affordability). If a model lacks
-// qualityValue, it stays unrated.
+// incorrect) — that would redistribute deggo's proprietary blend without approval.
+// EUR Value is therefore NOT deggo's priceValue/costPerTask: it is computed locally
+// over the cheapest EU offer (quality × EU affordability, see run()) so rankings use
+// European inference pricing and every rated model with an EU price gets a Value.
+// If a model lacks qualityValue, it stays unrated.
 function buildDeggoCatalog(rawModels, recommendModels = []) {
   const entries = rawModels.flatMap(m => {
     if (!m || typeof m !== 'object' || !m.slug) return [];
@@ -939,7 +982,8 @@ function buildDeggoCatalog(rawModels, recommendModels = []) {
     return [{
       slug,
       clean,
-      qualityValue: q
+      qualityValue: q,
+      crossChecks: extractCrossChecks(m)
     }];
   });
 
@@ -993,6 +1037,7 @@ function buildDeggoCatalog(rawModels, recommendModels = []) {
         slug: clean,
         clean,
         qualityValue: q,
+        crossChecks: extractCrossChecks(m),
         priority
       });
     }
@@ -1001,7 +1046,8 @@ function buildDeggoCatalog(rawModels, recommendModels = []) {
     entries.push({
       slug: fallback.slug,
       clean: fallback.clean,
-      qualityValue: fallback.qualityValue
+      qualityValue: fallback.qualityValue,
+      crossChecks: fallback.crossChecks || null
     });
   }
 
@@ -1176,5 +1222,7 @@ module.exports = {
   applyStrictAlias,
   resolveRegistryModelId,
   validateModelRecords,
-  validateGeneratedModels
+  validateGeneratedModels,
+  buildDeggoCatalog,
+  extractCrossChecks
 };
