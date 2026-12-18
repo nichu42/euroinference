@@ -25,7 +25,7 @@
 EuroInference is a static, browser-based comparison dashboard for people evaluating model access through European AI providers. It combines provider catalogs, pricing, context limits, capabilities, and availability into one searchable view without sending dashboard input to an application backend.
 
 > [!WARNING]
-> **Prices and model information are informational estimates, not quotations.** Data is normalized from public catalogs and converted via periodic ECB rates; displayed IDs/prices/limits may not match the provider's live catalog verbatim — mismatches can occur due to aliasing, differing field definitions, conversion, or timing — and may exclude VAT/surcharges or lag live catalogs. Heuristics (caching, Quality/Value, sovereignty) are estimates, not certifications. Always verify with the provider before deployment. See [Methodology](METHODOLOGY.md) and the footer disclaimer for full details. Not affiliated with any provider.
+> **Prices and model information are informational estimates, not quotations.** Data is normalized from public catalogs and converted via periodic ECB rates; displayed IDs/prices/limits may not match the provider's live catalog verbatim — mismatches can occur due to aliasing, differing field definitions, conversion, or timing — and may exclude VAT/surcharges or lag live catalogs. Heuristics (caching, Quality/Value, sovereignty) are estimates, not certifications. This is a private, best-effort community project: all data is provided “as is”, without warranty of accuracy, completeness or timeliness beyond mandatory statutory limits. Always verify with the provider before deployment. See [Methodology](METHODOLOGY.md) and the footer disclaimer for full details. Not affiliated with any provider.
 
 ## Contents
 
@@ -41,11 +41,12 @@ EuroInference is a static, browser-based comparison dashboard for people evaluat
 - Compare model families across Cortecs, Eden AI, EURouter, GreenPT, Mammouth AI, Mistral AI, Opper AI, and Requesty AI.
 - Group provider-specific IDs into normalized model families and creator names.
 - Switch between EUR and USD views using the generated Frankfurter/ECB reference rate.
-- Sort by **Quality Score** (from [models.deggo.fyi](https://models.deggo.fyi/docs) Quality v4) and **EUR Value Score** (Quality × EU affordability over cheapest EU blended *list price*: `(input + output)/2` from the single cheapest EU offer, same offer — not workload- or cache-adjusted, higher is better; `affordability = 1/(1+log10(1+blended·8)·0.45)`).
+- Sort by **Quality Score** (from [models.deggo.fyi](https://models.deggo.fyi/docs); the scoring version is read from the feed at build time into `DEGGO_META`, see [Methodology](METHODOLOGY.md)) and **EUR Value Score** (Quality × EU affordability over cheapest EU blended *list price*: `(input + output)/2` from the single cheapest EU offer, same offer — not workload- or cache-adjusted, higher is better; `affordability = 1/(1+log10(1+blended·8)·0.45)`; deliberately our own EU-priced heuristic, not deggo's Value/per-task cost).
+- Explore the **Pareto frontier** chart above the table: Quality vs. the same blended EU price, with an EU-Sovereign-only toggle; click any dot for the model details.
 - Search and filter by model, creator, provider, minimum context window, release date, deduplication (latest 2 per family), input/output price, and caching-capable providers.
 - Estimate the cost of a representative workload with configurable input and output token counts.
-- Model prompt-caching economics in the workload estimate with configurable cached-input share and reuse assumptions; filter for caching-capable providers ([methodology](METHODOLOGY.md)).
-- Inspect provider offers, context limits, capabilities, modalities, regions, and additional model metadata (weights, release date via models.dev when matched) plus Quality (deggo) and EUR Value (EuroInference heuristic) overview in the detail modal.
+- Model prompt-caching economics in the workload estimate with configurable cached-input share and reuse assumptions (Chat/RAG/Agentic/Coding Agent presets); filter for caching-capable providers ([methodology](METHODOLOGY.md)).
+- Inspect provider offers, context limits, capabilities, modalities, regions, and additional model metadata (weights, release date via models.dev when matched) plus Quality (deggo), EUR Value (EuroInference heuristic) and card-only independent cross-checks (CursorBench/DeepSWE/Epoch ECI via deggo, reference only) in the detail modal.
 - Answer the same data-sovereignty questions on every offer — jurisdiction, retention, training, hosting vs inference, routing — `✓ EU`/`EU (US)`/`EU-Sovereign`/`Global` short badges with `CLOUD Act` nuance, unknown kept visible ([methodology](METHODOLOGY.md)).
 - Show one greyed-out non-EU reference offer (OpenRouter) in the detail modal when available, purely for price comparison; it is excluded from all rankings, filters, and estimates.
 - Keep the page fast and predictable by shipping a generated `data.js` cache instead of querying provider APIs at page load.
@@ -70,7 +71,7 @@ The updater currently collects:
 | Source | Purpose |
 | --- | --- |
 | [models.dev](https://models.dev) | Provider-agnostic model facts (unified name, lab, modalities, reasoning, tool call, weights, description) — `MIT`, baked into `UNIFIED_MODELS[].modelsDev` |
-| [models.deggo.fyi](https://models.deggo.fyi/docs) | Readable benchmarks — Quality Score v4 (synthesized) — used with permission, baked into `UNIFIED_MODELS[].deggo` + `DEGGO_META`; **EUR Value** is `Quality × affordabilityEU` over the cheapest EU offer `(in+out)/2` (only synthesized Quality, not raw third-party indexes) |
+| [models.deggo.fyi](https://models.deggo.fyi/docs) | Readable benchmarks — Quality Score (synthesized, build-time version in `DEGGO_META`) — used with permission, baked into `UNIFIED_MODELS[].deggo` + `DEGGO_META`, plus card-only cross-checks (CursorBench/DeepSWE/Epoch ECI) in the detail modal; **EUR Value** is our own `Quality × affordabilityEU` over the cheapest EU offer `(in+out)/2` (only synthesized Quality, not raw benchmark tables; deliberately not deggo's Value/per-task cost) |
 | Frankfurter | EUR/USD reference exchange rate |
 | Mammouth AI | Public model catalog and token pricing |
 | Cortecs | OpenAI-compatible model catalog and pricing |

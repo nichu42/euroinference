@@ -1252,7 +1252,7 @@ function buildUnifiedModels(options) {
     if (dev.description) m.description = dev.description;
   }
 
-  // Enrich with readable benchmarks (models.deggo.fyi) — Quality v4 (deggo) + EUR Value (EuroInference heuristic)
+  // Enrich with readable benchmarks (models.deggo.fyi) — Quality (deggo) + EUR Value (EuroInference heuristic, computed in the updater)
   // Matching is deliberate, not fuzzy: exact clean id, separator-insensitive
   // identifier, legacy token-stripping form, unique suffix — see
   // resolveDeggoAttribution. A missed match stays unrated; matchedBy records
@@ -1284,18 +1284,21 @@ function buildUnifiedModels(options) {
     const hit = deggoFor.get(m.id);
     if (!hit) continue;
     const qv = Number.isFinite(hit.entry.qualityValue) ? hit.entry.qualityValue : null;
-    // Only deggo-generated Quality is persisted; Value is EU-blended (quality × affordabilityEU) computed live
+    // Only deggo-generated Quality is persisted (plus card-only cross-checks when
+    // present); Value is EU-blended (quality × affordabilityEU) computed by the
+    // updater over the cheapest EU offer — never deggo's own priceValue/costPerTask.
     m.deggo = {
       slug: hit.entry.slug,
       qualityValue: qv,
       matchedBy: hit.matchedBy,
+      crossChecks: hit.entry.crossChecks || null,
     };
   }
 
   // Build deggo meta (provenance for UI footer) when catalog was supplied
   let deggoMeta = null;
   if (Array.isArray(deggoCatalog)) {
-    deggoMeta = { source: 'https://models.deggo.fyi/docs', count: deggoCatalog.length, formula: 'Quality v4 (deggo) · EUR Value (EuroInference: Quality × affordabilityEU, EU cheapest blended (in+out)/2)' };
+    deggoMeta = { source: 'https://models.deggo.fyi/docs', count: deggoCatalog.length, formula: 'Quality (deggo) · EUR Value (EuroInference: Quality × affordabilityEU, EU cheapest blended (in+out)/2)' };
   }
 
   return { models: unified, sovereigntyMeta, deggoMeta };

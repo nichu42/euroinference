@@ -46,7 +46,8 @@ const CACHE_FORMULA_RULES = [
 const CACHE_SHARE_PRESETS = [
   { label: 'Chat', share: 0 },
   { label: 'RAG', share: 40 },
-  { label: 'Agentic', share: 80 }
+  { label: 'Agentic', share: 80 },
+  { label: 'Coding Agent', share: 93 }
 ];
 const DEFAULT_CACHE_REUSE_ROUNDS = 4;
 
@@ -86,6 +87,7 @@ let currentSortDirection = 'desc'; // 'asc' or 'desc'
 
 async function init() {
   loadExchangeRate();
+  applyDeggoVersionLabels();
   updateLastUpdatedDisplay();
   renderUpdateWarning();
   await fetchModels();
@@ -833,7 +835,8 @@ function getValueScore(m) {
   // so currency toggle must not affect the score — prefer EUR, fall back to USD for old data.js.
   if (Number.isFinite(m.deggo.euValueEUR)) return m.deggo.euValueEUR;
   if (Number.isFinite(m.deggo.euValueUSD)) return m.deggo.euValueUSD;
-  if (Number.isFinite(m.deggo.priceValue)) return m.deggo.priceValue; // legacy fallback
+  // Deliberately no deggo priceValue fallback: EUR Value is always our own
+  // EU-blended heuristic (see METHODOLOGY.md), never deggo's reference-pricing Value.
   return null;
 }
 function getBlendedEUR(m) {
@@ -846,6 +849,26 @@ function getBlendedForCurrency(m) {
   const eur = getBlendedEUR(m);
   if (eur === null) return null;
   return selectedCurrency === 'USD' ? eur * exchangeRate : eur;
+}
+// Deggo scoring version is read at build time into DEGGO_META (never hardcoded):
+// API qualityVersion changes (v4 -> v7 happened in 2026) without a site release.
+function deggoQualityVersion() {
+  const meta = (typeof DEGGO_META !== 'undefined' && DEGGO_META) ? DEGGO_META : null;
+  const v = meta && meta.qualityVersion;
+  return typeof v === 'string' && /^v\d+/i.test(v) ? v : null;
+}
+function deggoQualityLabel() {
+  const v = deggoQualityVersion();
+  return v ? `Quality ${v}` : 'Quality';
+}
+function applyDeggoVersionLabels() {
+  const th = document.querySelector('th[data-sort="quality"]');
+  if (th) {
+    const ver = deggoQualityVersion();
+    th.title = ver
+      ? `Quality Score 0-100 — deggo Quality ${ver}, via models.deggo.fyi. See models.deggo.fyi/docs for methodology. Higher is better.`
+      : 'Quality Score 0-100 — deggo Quality, via models.deggo.fyi. See models.deggo.fyi/docs for methodology. Higher is better.';
+  }
 }
 function formatScore(v) {
   if (v === null || v === undefined || !Number.isFinite(v)) return '?';
@@ -1102,6 +1125,10 @@ function applyFiltersAndRender() {
 
   // Chunked render: first paint quickly, rest in rAF batches to keep UI responsive on currency switch
   renderTableChunked(filtered, computed, myId);
+  // Pareto chart (above the table) follows the same filtered set — including
+  // currency switches, which re-run this whole pipeline.
+  _lastFilteredModels = filtered;
+  renderParetoChart(filtered);
 }
 
 // --- PROMPT CACHING CONTROLS ---
@@ -1235,7 +1262,7 @@ function buildRowHtml(m, precomputed) {
   const workloadHtml = `<span title="${workloadTooltip}" style="cursor: help; border-bottom: 1px dotted;">${workloadFmt}</span>`;
   const qScore = precomputed ? precomputed.quality : getQualityValue(m);
   const vScore = precomputed ? precomputed.value : getValueScore(m);
-  const qTitle = qScore === null ? 'No quality score for this model yet' : `Quality Score ${qScore.toFixed(1)} — deggo Quality v4, via models.deggo.fyi`;
+  const qTitle = qScore === null ? 'No quality score for this model yet' : `Quality Score ${qScore.toFixed(1)} — deggo ${deggoQualityLabel()}, via models.deggo.fyi`;
   const vTitle = vScore === null ? 'No value score for this model yet (needs Quality + cheapest EU blended price)' : `EUR Value Score ${vScore.toFixed(1)} — Quality × affordabilityEU (cheapest EU offer's (in+out)/2, same offer) — affordability = 1/(1+log10(1+blended*8)*0.45)`;
   const qualityHtml = qScore === null
     ? `<span style="color:var(--text-dark);" title="${qTitle}">?</span>`
@@ -1339,6 +1366,331 @@ function renderTableChunked(models, computed, renderId) {
   if (sentinel) observer.observe(sentinel);
 }
 
+// --- PARETO FRONTIER CHART ---
+// Above the table, directly below the filter panel: with several hundred
+// table rows the chart must be reachable without scrolling the whole board
+// (GoValue can place it below its short table; EuroInference cannot).
+// X axis is our own blended list price ((in+out)/2 from the cheapest EU
+// offer — the same basis as EUR Value), Y axis is deggo Quality. Sovereign
+// mode swaps the basis to the cheapest EU-Sovereign offer per model.
+let paretoMode = 'all'; // 'all' | 'sovereign'
+let _lastFilteredModels = [];
+
+function paretoPointsForMode(models) {
+  const points = [];
+  for (const m of models || []) {
+    const quality = getQualityValue(m);
+    if (quality === null) continue;
+    let blendedEUR = null;
+    let providerId = null;
+    if (paretoMode === 'sovereign') {
+      const best = getCheapestSovereignBlendedEUR(m);
+      if (!best) continue;
+      blendedEUR = best.blendedEUR;
+      providerId = best.providerId;
+    } else {
+      blendedEUR = getBlendedEUR(m);
+      if (blendedEUR === null) continue;
+    }
+    if (!(blendedEUR > 0)) continue;
+    points.push({
+      model: m,
+      name: getHumanFriendlyName(m.id || ''),
+      quality,
+      blendedEUR,
+      cost: selectedCurrency === 'USD' ? blendedEUR * exchangeRate : blendedEUR,
+      value: getValueScore(m),
+      providerId
+    });
+  }
+  return points;
+}
+
+function paretoAnalysis(points) {
+  const frontierIds = new Set();
+  const dominatedBy = new Map();
+  for (const a of points) {
+    const dominators = points.filter(b =>
+      b !== a && b.quality >= a.quality && b.cost <= a.cost && (b.quality > a.quality || b.cost < a.cost)
+    );
+    if (!dominators.length) {
+      frontierIds.add(a.model.id);
+    } else {
+      dominators.sort((x, y) => (y.quality - x.quality) || (x.cost - y.cost));
+      dominatedBy.set(a.model.id, dominators.map(d => d.name));
+    }
+  }
+  const frontier = points
+    .filter(p => frontierIds.has(p.model.id))
+    .sort((a, b) => a.cost - b.cost || a.quality - b.quality);
+  return { points, frontier, frontierIds, dominatedBy };
+}
+
+function paretoShortLabel(name) {
+  const s = String(name || '').replace(/\s+\d{4}$/, '').trim();
+  return s.length > 28 ? `${s.slice(0, 27)}…` : s;
+}
+
+function paretoLogTicks(minCost, maxCost) {
+  const candidates = [0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200];
+  return candidates.filter(v => v >= minCost && v <= maxCost);
+}
+
+function paretoMedian(nums) {
+  const s = nums.slice().sort((a, b) => a - b);
+  const mid = Math.floor(s.length / 2);
+  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+}
+
+function paretoOverlapArea(a, b) {
+  const dx = Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1);
+  const dy = Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1);
+  return dx > 0 && dy > 0 ? dx * dy : 0;
+}
+
+function hideParetoTooltip() {
+  const tip = document.getElementById('pareto-tooltip');
+  if (tip) tip.hidden = true;
+}
+
+function showParetoTooltip(dot, point, isFrontier, dominators) {
+  const tip = document.getElementById('pareto-tooltip');
+  const card = document.getElementById('pareto-card');
+  if (!tip || !card) return;
+  const isSovereignMode = paretoMode === 'sovereign';
+  const providerName = point.providerId ? (PROVIDER_DISPLAY_NAMES[point.providerId] || point.providerId) : null;
+  const costLine = isSovereignMode && providerName
+    ? `${formatCurrency(point.cost)}/1M blended · ${providerName} (EU-Sovereign)`
+    : `${formatCurrency(point.cost)}/1M blended (cheapest EU offer)`;
+  const statusLine = isFrontier
+    ? '<div class="pt-status">★ Pareto frontier — undominated</div>'
+    : `<div class="pt-status is-dom">Dominated by ${escapeHtml((dominators || []).slice(0, 2).join(', '))}</div>`;
+  tip.innerHTML = `<strong>${escapeHtml(point.name)}</strong>`
+    + `<div class="pt-meta">Quality ${point.quality.toFixed(1)} · EUR Value ${point.value === null ? '—' : point.value.toFixed(1)}</div>`
+    + `<div class="pt-meta">${escapeHtml(costLine)}</div>`
+    + statusLine
+    + '<div class="pt-cta">Click for full details</div>';
+  tip.hidden = false;
+  const cardRect = card.getBoundingClientRect();
+  const dotRect = dot.getBoundingClientRect();
+  const tipRect = tip.getBoundingClientRect();
+  let left = dotRect.left - cardRect.left + dotRect.width / 2 + 12;
+  let top = dotRect.top - cardRect.top - tipRect.height / 2;
+  if (left + tipRect.width > cardRect.width - 8) {
+    left = dotRect.left - cardRect.left - tipRect.width - 12;
+  }
+  left = Math.max(8, Math.min(left, cardRect.width - tipRect.width - 8));
+  top = Math.max(8, Math.min(top, cardRect.height - tipRect.height - 8));
+  tip.style.left = `${left}px`;
+  tip.style.top = `${top}px`;
+}
+
+function renderParetoChart(models) {
+  const stage = document.getElementById('pareto-stage');
+  if (!stage) return;
+  const note = document.getElementById('pareto-note');
+  hideParetoTooltip();
+  document.querySelectorAll('#pareto-mode button[data-pareto-mode]').forEach(button => {
+    const active = button.dataset.paretoMode === paretoMode;
+    button.classList.toggle('is-active', active);
+    button.setAttribute('aria-pressed', String(active));
+  });
+
+  const isSovereignMode = paretoMode === 'sovereign';
+  const cur = selectedCurrency === 'USD' ? 'USD' : 'EUR';
+  const xLabel = isSovereignMode
+    ? `Cheapest EU-Sovereign blended list price (${cur}/1M tokens, log scale)`
+    : `Cheapest EU blended list price (${cur}/1M tokens, log scale)`;
+  const points = paretoPointsForMode(models);
+  const { frontier, frontierIds, dominatedBy } = paretoAnalysis(points);
+
+  if (!points.length) {
+    stage.innerHTML = '<div class="pareto-empty">No rated models to plot for these filters.</div>';
+    if (note) {
+      note.textContent = isSovereignMode
+        ? 'No visible model has both a deggo Quality score and an EU-Sovereign offer. Switch back to All EU offers to plot the full rated set.'
+        : 'No visible model has both a deggo Quality score and a blended EU price. Loosen the filters to plot rated models.';
+    }
+    return;
+  }
+
+  if (note) {
+    note.textContent = isSovereignMode
+      ? 'Further left means cheaper at your cheapest EU-Sovereign offer; higher means better deggo quality. Click any dot to open the model details.'
+      : 'Further left means cheaper at the cheapest EU offer (the same blended price behind EUR Value); higher means better deggo quality. Click any dot to open the model details.';
+  }
+
+  const W = 920;
+  const H = 470;
+  const pad = { top: 28, right: 92, bottom: 52, left: 56 };
+  const pw = W - pad.left - pad.right;
+  const ph = H - pad.top - pad.bottom;
+
+  const minRawC = Math.min(...points.map(p => p.cost));
+  const maxRawC = Math.max(...points.map(p => p.cost));
+  const logMin = Math.log10(minRawC * 0.6);
+  const logMax = Math.log10(maxRawC * 1.65);
+  const logSpan = Math.max(0.5, logMax - logMin);
+
+  const minRawQ = Math.min(...points.map(p => p.quality));
+  const maxRawQ = Math.max(...points.map(p => p.quality));
+  const yMin = Math.max(0, Math.floor((minRawQ - 3) / 5) * 5);
+  const yMax = Math.min(100, Math.ceil((maxRawQ + 3) / 5) * 5);
+  const ySpan = Math.max(10, yMax - yMin);
+
+  const xOf = cost => pad.left + ((Math.log10(cost) - logMin) / logSpan) * pw;
+  const yOf = q => pad.top + ph - ((q - yMin) / ySpan) * ph;
+
+  const medX = xOf(paretoMedian(points.map(p => p.cost)));
+  const medY = yOf(paretoMedian(points.map(p => p.quality)));
+  const sweetW = Math.max(pw * 0.34, Math.min(pw * 0.52, medX - pad.left));
+  const sweetH = Math.max(ph * 0.34, Math.min(ph * 0.52, medY - pad.top));
+  const sweetSpotSvg = `<rect class="pareto-sweetspot" x="${pad.left}" y="${pad.top}" width="${sweetW.toFixed(1)}" height="${sweetH.toFixed(1)}" rx="6"/>`
+    + `<text class="pareto-hint" x="${pad.left + 10}" y="${pad.top + 17}">↖ Smarter &amp; cheaper</text>`;
+
+  const xTicks = paretoLogTicks(Math.pow(10, logMin), Math.pow(10, logMax));
+  const yStep = ySpan > 35 ? 10 : 5;
+  const yTicks = [];
+  for (let y = Math.ceil(yMin / yStep) * yStep; y <= yMax; y += yStep) yTicks.push(y);
+
+  const gridSvg = [
+    ...xTicks.map(t => {
+      const x = xOf(t).toFixed(1);
+      return `<line class="pareto-grid" x1="${x}" y1="${pad.top}" x2="${x}" y2="${pad.top + ph}"/>`
+        + `<text class="pareto-tick" x="${x}" y="${pad.top + ph + 18}" text-anchor="middle">${escapeHtml(formatCurrency(t))}</text>`;
+    }),
+    ...yTicks.map(t => {
+      const y = yOf(t).toFixed(1);
+      return `<line class="pareto-grid" x1="${pad.left}" y1="${y}" x2="${pad.left + pw}" y2="${y}"/>`
+        + `<text class="pareto-tick" x="${pad.left - 10}" y="${(Number(y) + 4).toFixed(1)}" text-anchor="end">${t}</text>`;
+    })
+  ].join('');
+
+  let frontierSvg = '';
+  if (frontier.length >= 2) {
+    const poly = frontier.map(p => `${xOf(p.cost).toFixed(1)},${yOf(p.quality).toFixed(1)}`).join(' ');
+    frontierSvg = `<polyline class="pareto-line" points="${poly}"/>`;
+  }
+
+  // Label frontier points first, then the rest by quality. Cap non-frontier
+  // labels when the rated set is large; hover/focus still names every dot.
+  const nonFrontier = points
+    .filter(p => !frontierIds.has(p.model.id))
+    .sort((a, b) => b.quality - a.quality || a.cost - b.cost);
+  const toLabel = [
+    ...frontier,
+    ...(points.length <= 40 ? nonFrontier : nonFrontier.slice(0, 20))
+  ];
+  const placed = [];
+  const labelSvg = [];
+  const leaderSvg = [];
+
+  placed.push({ x1: pad.left + 4, y1: pad.top + 4, x2: pad.left + 150, y2: pad.top + 24 });
+  for (const p of points) {
+    const cx = xOf(p.cost);
+    const cy = yOf(p.quality);
+    placed.push({ x1: cx - 7, y1: cy - 7, x2: cx + 7, y2: cy + 7 });
+  }
+
+  const offsetsFor = (cx, cy, w, dist) => [
+    { x: cx + dist, y: cy + 3.5, anchor: 'start', lx: cx + dist - 2, ly: cy, box: { x1: cx + dist - 1, y1: cy - 7.5, x2: cx + dist + w, y2: cy + 6.5 } },
+    { x: cx + dist, y: cy - dist * 0.65, anchor: 'start', lx: cx + dist - 2, ly: cy - dist * 0.65 - 3, box: { x1: cx + dist - 1, y1: cy - dist * 0.65 - 11, x2: cx + dist + w, y2: cy - dist * 0.65 + 3 } },
+    { x: cx + dist, y: cy + dist * 0.85 + 6, anchor: 'start', lx: cx + dist - 2, ly: cy + dist * 0.85 + 2, box: { x1: cx + dist - 1, y1: cy + dist * 0.85 - 5, x2: cx + dist + w, y2: cy + dist * 0.85 + 9 } },
+    { x: cx - dist, y: cy + 3.5, anchor: 'end', lx: cx - dist + 2, ly: cy, box: { x1: cx - dist - w, y1: cy - 7.5, x2: cx - dist + 1, y2: cy + 6.5 } },
+    { x: cx - dist, y: cy - dist * 0.65, anchor: 'end', lx: cx - dist + 2, ly: cy - dist * 0.65 - 3, box: { x1: cx - dist - w, y1: cy - dist * 0.65 - 11, x2: cx - dist + 1, y2: cy - dist * 0.65 + 3 } },
+    { x: cx - dist, y: cy + dist * 0.85 + 6, anchor: 'end', lx: cx - dist + 2, ly: cy + dist * 0.85 + 2, box: { x1: cx - dist - w, y1: cy + dist * 0.85 - 5, x2: cx - dist + 1, y2: cy + dist * 0.85 + 9 } },
+    { x: cx, y: cy - dist - 2, anchor: 'middle', lx: cx, ly: cy - dist, box: { x1: cx - w / 2, y1: cy - dist - 13, x2: cx + w / 2, y2: cy - dist + 1 } },
+    { x: cx, y: cy + dist + 11, anchor: 'middle', lx: cx, ly: cy + dist + 1, box: { x1: cx - w / 2, y1: cy + dist, x2: cx + w / 2, y2: cy + dist + 14 } }
+  ];
+
+  for (const p of toLabel) {
+    const cx = xOf(p.cost);
+    const cy = yOf(p.quality);
+    const text = paretoShortLabel(p.name);
+    const isF = frontierIds.has(p.model.id);
+    const w = text.length * (isF ? 6.4 : 6.0) + 4;
+
+    const rings = [10, 22, 36];
+    let chosen = null;
+    let bestFallback = null;
+    let bestScore = Infinity;
+
+    for (const dist of rings) {
+      for (const c of offsetsFor(cx, cy, w, dist)) {
+        const inBounds = c.box.x1 >= pad.left + 2 && c.box.x2 <= W - 6 && c.box.y1 >= 6 && c.box.y2 <= pad.top + ph - 2;
+        let pen = inBounds ? 0 : 10000;
+        for (const b of placed) pen += paretoOverlapArea(b, c.box);
+        if (pen === 0) {
+          chosen = { ...c, dist };
+          break;
+        }
+        const score = pen + dist * 1.5;
+        if (score < bestScore) {
+          bestScore = score;
+          bestFallback = { ...c, dist };
+        }
+      }
+      if (chosen) break;
+    }
+
+    const final = chosen || bestFallback;
+    if (final) {
+      placed.push(final.box);
+      if (final.dist > 14) {
+        leaderSvg.push(`<line class="pareto-leader" x1="${cx.toFixed(1)}" y1="${cy.toFixed(1)}" x2="${final.lx.toFixed(1)}" y2="${final.ly.toFixed(1)}"/>`);
+      }
+      labelSvg.push(`<text class="pareto-label${isF ? ' is-frontier' : ''}" x="${final.x.toFixed(1)}" y="${final.y.toFixed(1)}" text-anchor="${final.anchor}">${escapeHtml(text)}</text>`);
+    }
+  }
+
+  const orderedPoints = [
+    ...points.filter(p => !frontierIds.has(p.model.id)),
+    ...points.filter(p => frontierIds.has(p.model.id))
+  ];
+  const dotsSvg = orderedPoints.map(p => {
+    const cx = xOf(p.cost).toFixed(1);
+    const cy = yOf(p.quality).toFixed(1);
+    const isF = frontierIds.has(p.model.id);
+    const r = isF ? 6.5 : 4.8;
+    const aria = `${p.name}: deggo Quality ${p.quality.toFixed(1)}, ${formatCurrency(p.cost)}/1M blended${isF ? ', Pareto frontier' : ''}`;
+    return `<g class="pareto-dot${isF ? ' is-frontier' : ''}" data-id="${escapeHtml(p.model.id)}" tabindex="0" role="button" aria-label="${escapeHtml(aria)}">`
+      + `<circle cx="${cx}" cy="${cy}" r="${r}"/>`
+      + `</g>`;
+  }).join('');
+
+  const frontierNames = frontier.map(p => paretoShortLabel(p.name)).join(', ');
+  stage.innerHTML = `<svg class="pareto-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${escapeHtml(`Pareto chart of deggo Quality versus blended EU list price (${frontier.length} frontier models: ${frontierNames})`)}">`
+    + gridSvg
+    + sweetSpotSvg
+    + `<line class="pareto-axis" x1="${pad.left}" y1="${pad.top}" x2="${pad.left}" y2="${pad.top + ph}"/>`
+    + `<line class="pareto-axis" x1="${pad.left}" y1="${pad.top + ph}" x2="${pad.left + pw}" y2="${pad.top + ph}"/>`
+    + `<text class="pareto-axis-label" x="${(pad.left + pw / 2).toFixed(1)}" y="${H - 8}" text-anchor="middle">${escapeHtml(xLabel)}</text>`
+    + `<text class="pareto-axis-label" x="16" y="${(pad.top + ph / 2).toFixed(1)}" text-anchor="middle" transform="rotate(-90 16 ${(pad.top + ph / 2).toFixed(1)})">deggo Quality</text>`
+    + frontierSvg
+    + leaderSvg.join('')
+    + dotsSvg
+    + labelSvg.join('')
+    + '</svg>';
+
+  const byId = new Map(points.map(p => [p.model.id, p]));
+  stage.querySelectorAll('.pareto-dot').forEach(dot => {
+    const point = byId.get(dot.dataset.id);
+    if (!point) return;
+    const show = () => showParetoTooltip(dot, point, frontierIds.has(point.model.id), dominatedBy.get(point.model.id));
+    dot.addEventListener('mouseenter', show);
+    dot.addEventListener('focus', show);
+    dot.addEventListener('mouseleave', hideParetoTooltip);
+    dot.addEventListener('blur', hideParetoTooltip);
+    dot.addEventListener('click', () => window.openComparison(point.model.id));
+    dot.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        window.openComparison(point.model.id);
+      }
+    });
+  });
+}
+
 // --- MODAL POPUP SPLIT DETAILS ---
 
 function escapeHtml(str) {
@@ -1395,6 +1747,50 @@ function getNativeCacheStrings(providerId, rawOffer) {
     if (positiveRate(rawOffer.pricing?.input_cache_read) !== null) out.read = `$${(rawOffer.pricing.input_cache_read * 1000000).toFixed(4)} USD`;
   }
   return out;
+}
+
+// EU-Sovereign flags for one offer — the single definition behind both the
+// modal sovereignty badges and the Pareto chart's EU-Sovereign mode:
+// jurisdiction EU + hosting EU non-US + inference EU non-US +
+// (European model OR open-weights model on non-US EU infra).
+function euSovereignFlags(modelObj, providerId, rawModelId) {
+  const sov = (modelObj.sovereigntyByProvider || {})[providerId] || {};
+  const sovMeta = (typeof SOVEREIGNTY_META !== 'undefined' && SOVEREIGNTY_META)
+    ? SOVEREIGNTY_META[providerId] || SOVEREIGNTY_META[providerId === 'mistral-regional' ? 'mistral' : providerId] || {}
+    : {};
+  const usHostingRe = /aws|azure|gcp|google cloud|microsoft|bedrock|cloudflare/i;
+  const hostingDetail = (sov.details?.hosting?.detail) || (sovMeta.hosting && sovMeta.hosting.detail) || '';
+  const isUSHosting = sov.hosting === 'eu' && (usHostingRe.test(hostingDetail) || /^(opper|requesty)$/.test(providerId) || (hostingDetail.includes('Stockholm') && hostingDetail.includes('AWS')));
+  const isHostingSovereign = !!(sovMeta.jurisdiction && sovMeta.jurisdiction.inEu && sov.hosting === 'eu' && !isUSHosting);
+  const usInferenceRe = /aws|bedrock|azure|gcp|vertex|fireworks|xai|openai|anthropic|google/i;
+  const regionDetail = (sov.details?.region?.detail) || (sovMeta.region && sovMeta.region.detail) || '';
+  const creatorIsUS = /^(openai|anthropic|google|amazon|microsoft|xai|perplexity|meta|nousresearch|cohere|writer)$/i.test(modelObj.creator || '');
+  const isUSInferenceEU = sov.region === 'eu' && (
+    usInferenceRe.test(regionDetail) ||
+    creatorIsUS ||
+    (providerId === 'requesty' && /bedrock|azure|vertex/i.test(rawModelId || ''))
+  );
+  const isEuropeanModel = /^(mistral ai)$/i.test(modelObj.creator || '');
+  const isOpenWeightsModel = /llama|qwen|deepseek|gemma|mistral|mixtral|ministral|codestral|voxtral|devstral|pixtral|glm|kimi|granite|command|hermes|minicpm|phi|falcon|bloom|openbmb|nous/i.test((modelObj.id || '').toLowerCase()) || /^(meta|mistral ai|alibaba cloud|deepseek|moonshot ai|zhipu ai|cohere|ibm|nousresearch|swiss ai|tencent|xiaomi|nvidia)$/i.test(modelObj.creator || '');
+  const isSovereign = !!(sovMeta.jurisdiction && sovMeta.jurisdiction.inEu && sov.hosting === 'eu' && !isUSHosting && sov.region === 'eu' && !isUSInferenceEU && (isEuropeanModel || isOpenWeightsModel));
+  return { isUSHosting, isHostingSovereign, isUSInferenceEU, isSovereign };
+}
+
+// Cheapest EU-Sovereign blended list price ((in+out)/2, EUR/1M, same offer) for
+// the Pareto chart's sovereign mode. EUR Value itself stays on the cheapest
+// EU offer overall (pipeline-baked blendedEUR); this is a chart-only basis.
+function getCheapestSovereignBlendedEUR(m) {
+  let best = null;
+  for (const [providerId, offer] of Object.entries(m.offers || {})) {
+    const norm = m.normalizedOffers && m.normalizedOffers[providerId];
+    if (!euSovereignFlags(m, providerId, norm && norm.rawModelId).isSovereign) continue;
+    const inEUR = getOfferInputCost(providerId, offer, 'EUR');
+    const outEUR = getOfferOutputCost(providerId, offer, 'EUR');
+    if (inEUR === null || outEUR === null) continue;
+    const blendedEUR = (inEUR + outEUR) / 2;
+    if (best === null || blendedEUR < best.blendedEUR) best = { blendedEUR, providerId };
+  }
+  return best;
 }
 
 // Shared per-offer computation for detail-modal cards (EU providers and the
@@ -1491,6 +1887,44 @@ function buildModalOffer(providerId, rawOffer, normOffer, sovereignty) {
   };
 }
 
+// Card-only independent benchmark cross-checks (via deggo): short factual
+// scores with direct source attribution, shown in the detail modal only and
+// never blended into Quality or EUR Value. See CREDITS.md for attribution.
+function crossChecksHtml(modelObj) {
+  const cc = modelObj.deggo && modelObj.deggo.crossChecks;
+  if (!cc) return '';
+  const rows = [];
+  if (cc.cursorBench) {
+    const label = 'CursorBench' + (cc.cursorBench.version ? ` ${escapeHtml(cc.cursorBench.version)}` : '');
+    const src = cc.cursorBench.sourceUrl
+      ? ` · <a href="${escapeHtml(cc.cursorBench.sourceUrl)}" target="_blank" rel="noopener noreferrer">Cursor</a>`
+      : ' · Cursor';
+    rows.push([label, `${cc.cursorBench.score.toFixed(1)}%${src}`]);
+  }
+  if (cc.deepSwe) {
+    const label = 'DeepSWE' + (cc.deepSwe.version ? ` ${escapeHtml(cc.deepSwe.version)}` : '');
+    const bits = [`${cc.deepSwe.passAt1.toFixed(1)}% pass@1`];
+    if (cc.deepSwe.meanCostUsd !== null) bits.push(`$${cc.deepSwe.meanCostUsd.toFixed(2)}/attempt`);
+    if (cc.deepSwe.meanAgentSteps !== null) bits.push(`${cc.deepSwe.meanAgentSteps} avg steps`);
+    const src = cc.deepSwe.sourceUrl
+      ? ` · <a href="${escapeHtml(cc.deepSwe.sourceUrl)}" target="_blank" rel="noopener noreferrer">Datacurve</a>`
+      : ' · Datacurve';
+    rows.push([label, `${escapeHtml(bits.join(' · '))}${src}`]);
+  }
+  if (cc.epochEci) {
+    const bits = [cc.epochEci.score.toFixed(1)];
+    if (cc.epochEci.percentile !== null) bits.push(`${cc.epochEci.percentile}th pct`);
+    const src = cc.epochEci.sourceUrl
+      ? ` · <a href="${escapeHtml(cc.epochEci.sourceUrl)}" target="_blank" rel="noopener noreferrer">Epoch AI (CC BY 4.0)</a>`
+      : ' · Epoch AI (CC BY 4.0)';
+    rows.push(['Epoch ECI', `${escapeHtml(bits.join(' · '))}${src}`]);
+  }
+  if (!rows.length) return '';
+  const rowsHtml = rows.map(([label, value]) =>
+    `<div class="crosscheck-row"><span class="crosscheck-label">${label}</span><span class="crosscheck-value">${value}</span></div>`).join('');
+  return `<div class="crosscheck-block"><div class="crosscheck-head">Independent cross-checks (reference only, via deggo)</div>${rowsHtml}</div>`;
+}
+
 function openModalWithSelection(modelObj) {
   const overlay = document.getElementById('detail-overlay');
   const modalContent = document.querySelector('.modal-content');
@@ -1568,7 +2002,7 @@ function openModalWithSelection(modelObj) {
     const pStr = pv !== null ? _numberFmt.format(pv) : '?';
     const blendedEUR = getBlendedEUR(modelObj);
     const blendedStr = blendedEUR !== null ? `€${blendedEUR.toFixed(2)}` : '—';
-    const qualityTitle = `Quality v4 — deggo Quality Score (0–100), see models.deggo.fyi/docs for methodology.`;
+    const qualityTitle = `${deggoQualityLabel()} — deggo Quality Score (0–100), see models.deggo.fyi/docs for methodology.`;
     const valueTitle = `EUR Value — Quality × affordabilityEU (EU cheapest offer's (in+out)/2 ${(blendedEUR!==null?`€${blendedEUR.toFixed(2)}`:'' )}, same offer). affordability = 1/(1+log10(1+blendedEUR*8)*0.45).`;
     const qualityBox = `
       <div style="padding:10px 12px; background:rgba(255,204,0,0.035); border:1px solid rgba(255,204,0,0.13); border-radius:8px; display:flex; flex-direction:column; gap:6px;">
@@ -1576,7 +2010,7 @@ function openModalWithSelection(modelObj) {
           <span style="color:var(--text-dark); text-transform:uppercase; font-size:0.62rem; font-weight:800; letter-spacing:0.04em;">Quality Score</span><br>
           <span style="font-family:var(--font-mono); font-size:1.45rem; font-weight:800; color:var(--text-main);">${qStr}</span><span style="font-size:0.7rem; color:var(--text-muted);"> / 100</span>
         </div>
-        <div style="font-size:0.62rem; color:var(--text-dark); text-align:right;">via <a href="https://models.deggo.fyi/" target="_blank" rel="noopener" style="color:var(--text-muted); text-decoration:underline;">models.deggo.fyi</a> · Quality v4${deggo.slug ? ` · ${escapeHtml(deggo.slug)}${deggo.matchedBy ? ` (${escapeHtml(deggo.matchedBy)})` : ''}` : ''}${deggoMeta && deggoMeta.updatedAt ? ` · ${escapeHtml(deggoMeta.updatedAt.slice(0,10))}` : ''}</div>
+        <div style="font-size:0.62rem; color:var(--text-dark); text-align:right;">via <a href="https://models.deggo.fyi/" target="_blank" rel="noopener" style="color:var(--text-muted); text-decoration:underline;">models.deggo.fyi</a> · ${deggoQualityLabel()}${deggo.slug ? ` · ${escapeHtml(deggo.slug)}${deggo.matchedBy ? ` (${escapeHtml(deggo.matchedBy)})` : ''}` : ''}${deggoMeta && deggoMeta.updatedAt ? ` · ${escapeHtml(deggoMeta.updatedAt.slice(0,10))}` : ''}</div>
       </div>`;
     const valueBox = `
       <div style="padding:10px 12px; background:rgba(255,204,0,0.035); border:1px solid rgba(255,204,0,0.13); border-radius:8px; display:flex; flex-direction:column; gap:6px;">
@@ -1596,6 +2030,7 @@ function openModalWithSelection(modelObj) {
       ${dev ? '' : `<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;"><span style="font-size:0.75rem; color:var(--text-dark); text-transform:uppercase; font-weight:800; letter-spacing:0.04em;">Creator: <span style="color:var(--text-main);">${escapeHtml(modelObj.creator)}</span></span></div>`}
       ${dev ? devHtml : descStandaloneHtml}
       ${deggoHtml}
+      ${crossChecksHtml(modelObj)}
   `;
 
   // 2. Provider Comparison Cards Grid (+ optional greyed-out non-EU reference card)
@@ -1724,10 +2159,7 @@ function openModalWithSelection(modelObj) {
     const regionTooltipExtra = pinList.length > 1
       ? `This provider lists several routings for the model: ${pinList.join(', ')}.`
       : '';
-    const usHostingRe = /aws|azure|gcp|google cloud|microsoft|bedrock|cloudflare/i;
-    const hostingDetail = (sov.details?.hosting?.detail) || (sovMeta.hosting && sovMeta.hosting.detail) || '';
-    const isUSHosting = sov.hosting === 'eu' && (usHostingRe.test(hostingDetail) || /^(opper|requesty)$/.test(off.providerId) || (hostingDetail.includes('Stockholm') && hostingDetail.includes('AWS')));
-    const isHostingSovereign = sovMeta.jurisdiction && sovMeta.jurisdiction.inEu && sov.hosting === 'eu' && !isUSHosting;
+    const { isUSHosting, isHostingSovereign, isUSInferenceEU, isSovereign } = euSovereignFlags(modelObj, off.providerId, off.normOffer.rawModelId);
     let hostingVal;
     if (sov.hosting === 'eu') {
       if (isHostingSovereign) {
@@ -1744,18 +2176,6 @@ function openModalWithSelection(modelObj) {
     } else {
       hostingVal = `<span style="${unk}" title="${sovTitle('hosting')}">? Unknown</span>`;
     }
-    const usInferenceRe = /aws|bedrock|azure|gcp|vertex|fireworks|xai|openai|anthropic|google/i;
-    const regionDetail = (sov.details?.region?.detail) || (sovMeta.region && sovMeta.region.detail) || '';
-    const creatorIsUS = /^(openai|anthropic|google|amazon|microsoft|xai|perplexity|meta|nousresearch|cohere|writer)$/i.test(modelObj.creator || '');
-    const isUSInferenceEU = sov.region === 'eu' && (
-      usInferenceRe.test(regionDetail) ||
-      creatorIsUS ||
-      (off.providerId === 'requesty' && /bedrock|azure|vertex/i.test(off.normOffer.rawModelId || ''))
-    );
-    // EU-Sovereign = jurisdiction EU + hosting EU non-US + inference EU non-US + (European model OR open-weights hosted by non-US) per strict definition
-    const isEuropeanModel = /^(mistral ai)$/i.test(modelObj.creator || '');
-    const isOpenWeightsModel = /llama|qwen|deepseek|gemma|mistral|mixtral|ministral|codestral|voxtral|devstral|pixtral|glm|kimi|granite|command|hermes|minicpm|phi|falcon|bloom|openbmb|nous/i.test((modelObj.id || '').toLowerCase()) || /^(meta|mistral ai|alibaba cloud|deepseek|moonshot ai|zhipu ai|cohere|ibm|nousresearch|swiss ai|tencent|xiaomi|nvidia)$/i.test(modelObj.creator || '');
-    const isSovereign = sovMeta.jurisdiction && sovMeta.jurisdiction.inEu && sov.hosting === 'eu' && !isUSHosting && sov.region === 'eu' && !isUSInferenceEU && (isEuropeanModel || isOpenWeightsModel);
     let regionVal;
     if (sov.region === 'eu') {
       if (isUSInferenceEU) {
@@ -1903,7 +2323,7 @@ function openModalWithSelection(modelObj) {
       ${benchmarkCardHtml}
     </div>
     <p class="comparison-note">
-      <strong>Price, Quality, and EUR Value comparison only.</strong> Listed prices, Quality (deggo Quality v4, synthesized) and EUR Value (Quality × affordabilityEU heuristic — not an official rating) do not indicate overall suitability. Sovereignty badges summarize self-published provider policies and listing signals (omitted = unknown, not a certification); data reflects the last successful refresh and may lag live catalogs. Before choosing a provider, verify supported features such as caching and tools, rate limits and quotas, context and output limits, latency, availability and reliability, data retention and training policies, data residency, security and compliance requirements, API compatibility, support, and SLA terms. Prices exclude VAT and are converted at the periodic ECB rate shown in the header.
+      <strong>Price, Quality, and EUR Value comparison only.</strong> Listed prices, Quality (deggo ${deggoQualityLabel()}, synthesized) and EUR Value (Quality × affordabilityEU heuristic — not an official rating) do not indicate overall suitability. Sovereignty badges summarize self-published provider policies and listing signals (omitted = unknown, not a certification); data reflects the last successful refresh and may lag live catalogs. Before choosing a provider, verify supported features such as caching and tools, rate limits and quotas, context and output limits, latency, availability and reliability, data retention and training policies, data residency, security and compliance requirements, API compatibility, support, and SLA terms. Prices exclude VAT and are converted at the periodic ECB rate shown in the header.
       ${benchmarkCardHtml ? ' The greyed-out <strong>OpenRouter</strong> card is a non-EU aggregator shown purely for price comparison; it is excluded from all rankings, filters and cost estimates on this site.' : ''}
     </p>
   `;
@@ -2234,7 +2654,11 @@ function setupUIEventListeners() {
       if (Number.isNaN(share)) return;
       cachedInputShare = share;
       // Realistic token presets per workflow (research: agentic ~50k/5k, RAG ~20k/1k, Chat ~2k/0.5k)
-      if (Math.abs(share - 0.8) < 1e-9) {
+      if (Math.abs(share - 0.93) < 1e-9) {
+        // Coding Agent preset: ~93% cache-read / ~5% cache-write 2026 traces.
+        // R=16 puts the write share at s/R ≈ 5.8%; the rest prices at base.
+        workloadInputTokens = 50000; workloadOutputTokens = 500; cacheReuseRounds = 16;
+      } else if (Math.abs(share - 0.8) < 1e-9) {
         workloadInputTokens = 50000; workloadOutputTokens = 5000; cacheReuseRounds = 8;
       } else if (Math.abs(share - 0.4) < 1e-9) {
         workloadInputTokens = 20000; workloadOutputTokens = 1000; cacheReuseRounds = 4;
@@ -2261,6 +2685,27 @@ function setupUIEventListeners() {
       }
       updateCacheControls();
       applyFiltersAndRender();
+    });
+  }
+
+  // Pareto chart: cost-basis toggle + collapse (default open)
+  document.querySelectorAll('#pareto-mode button[data-pareto-mode]').forEach(button => {
+    button.addEventListener('click', () => {
+      paretoMode = button.dataset.paretoMode === 'sovereign' ? 'sovereign' : 'all';
+      renderParetoChart(_lastFilteredModels);
+    });
+  });
+  const paretoCollapse = document.getElementById('pareto-collapse');
+  if (paretoCollapse) {
+    paretoCollapse.addEventListener('click', () => {
+      const card = document.getElementById('pareto-card');
+      const note = document.getElementById('pareto-note');
+      const nextOpen = paretoCollapse.getAttribute('aria-expanded') === 'false';
+      paretoCollapse.setAttribute('aria-expanded', String(nextOpen));
+      paretoCollapse.textContent = nextOpen ? 'Hide chart' : 'Show chart';
+      if (card) card.hidden = !nextOpen;
+      if (note) note.hidden = !nextOpen;
+      if (nextOpen) renderParetoChart(_lastFilteredModels);
     });
   }
 

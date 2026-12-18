@@ -18,7 +18,9 @@ const {
   applyStrictAlias,
   resolveRegistryModelId,
   validateModelRecords,
-  validateGeneratedModels
+  validateGeneratedModels,
+  buildDeggoCatalog,
+  extractCrossChecks
 } = require('./update_data');
 
 describe('stripHtmlTags', () => {
@@ -141,5 +143,54 @@ describe('sanitizeCacheFields', () => {
 describe('resolveRegistryModelId', () => {
   it('resolves a known API slug to its canonical registry id', () => {
     assert.equal(resolveRegistryModelId('mistral', 'codestral-2508'), 'codestral');
+  });
+});
+
+describe('extractCrossChecks', () => {
+  it('extracts CursorBench, DeepSWE, and Epoch ECI when present and returns null when empty', () => {
+    assert.equal(extractCrossChecks({}), null);
+    assert.equal(extractCrossChecks(null), null);
+    const checks = extractCrossChecks({
+      cursorBench: { score: 48.44, version: '4.1', sourceUrl: 'https://cursor.com/cursorbench' },
+      deepSwe: { passAt1: 0.6283, meanCostUsd: 0.2414, meanAgentSteps: 154.7, version: 'v1.1', harness: 'mini-swe-agent', sourceUrl: 'https://deepswe.datacurve.ai/' },
+      epochIntelligence: { value: 151.56, percentile: 0.761, sourceUrl: 'https://epoch.ai/data/eci_scores.csv' }
+    });
+    assert.equal(checks.cursorBench.score, 48.4);
+    assert.equal(checks.deepSwe.passAt1, 62.8);
+    assert.equal(checks.deepSwe.meanAgentSteps, 155);
+    assert.equal(checks.epochEci.score, 151.6);
+    assert.equal(checks.epochEci.percentile, 76);
+  });
+
+  it('drops cross-checks without finite scores', () => {
+    assert.equal(extractCrossChecks({ cursorBench: { score: 'x' }, deepSwe: {} }), null);
+  });
+});
+
+describe('buildDeggoCatalog', () => {
+  it('keeps Quality + cross-checks and never deggo Value/costPerTask fields', () => {
+    const catalog = buildDeggoCatalog([{
+      slug: 'Example-Model',
+      qualityValue: 61.25,
+      priceValue: 44,
+      costPerTask: 0.42,
+      cursorBench: { score: 50 }
+    }]);
+    assert.equal(catalog.length, 1);
+    const [entry] = catalog;
+    assert.equal(entry.qualityValue, 61.25);
+    assert.equal(entry.crossChecks.cursorBench.score, 50);
+    assert.ok(!('priceValue' in entry));
+    assert.ok(!('costPerTask' in entry));
+  });
+
+  it('falls back to the quality alias and skips slug-less rows', () => {
+    const catalog = buildDeggoCatalog([
+      { slug: 'a-model', quality: 12 },
+      { qualityValue: 99 }
+    ]);
+    assert.equal(catalog.length, 1);
+    assert.equal(catalog[0].qualityValue, 12);
+    assert.equal(catalog[0].crossChecks, null);
   });
 });

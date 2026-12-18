@@ -1,15 +1,16 @@
 # Cost & Caching Methodology
 
-**Last reviewed:** 2026-08-29
+**Last reviewed:** 2026-12-18
 
-EuroInference compares the same AI model across European providers. Prices are public listings, Quality is deggo Quality v4 (via [models.deggo.fyi](https://models.deggo.fyi/docs)), and EUR Value is EuroInference's heuristic (Quality × affordabilityEU) mixing that Quality with EU pricing.
+EuroInference compares the same AI model across European providers. Prices are public listings, Quality is deggo's Quality score (currently Quality {{DEGGO_QUALITY_VERSION}}, via [models.deggo.fyi](https://models.deggo.fyi/docs) — the version is read from the live feed at build time, never hardcoded), and EUR Value is EuroInference's own heuristic (Quality × affordabilityEU) mixing that Quality with *European* pricing. Deliberately, EUR Value is **not** deggo's own Value score or its per-task cost: those use deggo's non-EU reference pricing and are missing for many rated models, while a European price board must rank by what European inference actually costs — and show a Value for every rated model that has an EU price.
 
 ## What you see
 
 * **Input / Output** — cheapest list price per 1M tokens.
 * **Workload Cost** — what you'd actually pay for your token counts, with your caching settings. Cheapest offer wins.
-* **Quality** — deggo Quality v4 (0–100) via [models.deggo.fyi](https://models.deggo.fyi).
+* **Quality** — deggo Quality {{DEGGO_QUALITY_VERSION}} (0–100) via [models.deggo.fyi](https://models.deggo.fyi).
 * **EUR Value** — quality per euro at list price: `Quality × affordability`, where `blended = (input + output)/2` *from the single cheapest EU offer* (the offer with minimal `(in+out)/2`; input and output are taken together, not mixed across providers) and `affordability = 1/(1+log10(1+blended·8)·0.45)` — `8` and `0.45` are heuristic scaling (log-dampened per Weber-Fechner) chosen to spread Value across our price range, not fitted to demand data. Higher = more quality for the money. Not affected by the workload sliders.
+* **Pareto frontier** (chart above the table, below the filters) — no single score can know your hard requirements, so the chart plots the raw trade-off instead: Quality (up) against the same blended EU price behind EUR Value (left = cheaper). Models on the line are *unbeatable* — nothing visible is both smarter and cheaper. Click any dot for the full provider comparison.
 
 Switching EUR/USD only converts the displayed numbers — rankings stay on EUR prices.
 
@@ -21,15 +22,25 @@ total = (p_eff·input + out·output) / 1,000,000
 ```
 
 * `base` / `out` — list prices.
-* `s` — share of input from cache (Chat 0%, RAG 40%, Agentic 80%).
-* `R` — how often a cached prompt is reused (2, 4, 8, or ∞).
+* `s` — share of input from cache (Chat 0%, RAG 40%, Agentic 80%, Coding Agent 93%).
+* `R` — how often a cached prompt is reused (2, 4, 8, 16, or ∞).
 * `r` / `w` — provider's cache read / write price. If a rate isn't published, we use `base` (no discount) — unknown never means free.
 
 Turn off *prompt caching* and `p_eff = base`.
 
+## How to read the Pareto frontier
+
+One number can never encode *your* constraints — a sovereignty requirement, a context minimum, a budget ceiling. The frontier chart therefore shows the trade-off itself, for exactly the models your filters currently show:
+
+* **Left = cheaper, up = smarter.** Horizontal position is the blended list price `(input + output)/2` of the cheapest EU offer (per 1M tokens, log scale) — the same price behind EUR Value, so the chart and the Value column never disagree. The **EU-Sovereign only** toggle re-prices every model at its cheapest EU-Sovereign offer instead; models without one drop out of that view.
+* **The line is the shortlist.** A model on the solid line cannot be beaten on both axes by any other visible model. Dots below/right of it are *dominated* — hover one to see by whom. The shaded top-left box marks the better-than-median half on both axes.
+* **Click any dot** to open the usual detail view with every provider offer, cache rate and sovereignty row.
+
 ## Caching in practice
 
 Defaults are **Agentic 80% / R=8, on**. That's intentionally below top agents (Claude Code 92% hits) and matches published measurements of 41–80% savings for agentic workloads.
+
+The **Coding Agent 93%** preset (50k input / 500 output tokens, R=16) approximates 2026 production coding traces — roughly 93% cache-read, 5% cache-write, 1% fresh input and 1% output. Our formula has no separate fresh/write shares, so R=16 puts the write share at `s/R ≈ 5.8%` and prices the remainder at base: close to the measured mix, deliberately a little conservative on the fresh share. This is why cache-*write* pricing matters so much in coding loops: when almost everything is a re-read, the occasional write can be half the input bill.
 
 Per offer we show: **Priced** (rate published), **Supported, no rate**, **Not supported**, **Unknown**. Only *Priced* gives a discount.
 
@@ -37,9 +48,11 @@ Per offer we show: **Priced** (rate published), **Supported, no rate**, **Not su
 
 Prices are fetched directly from the providers' own APIs twice daily from their public listings (Cortecs, EURouter, Mammouth, Mistral, etc.). Mistral `@regional` is 1.1×. Invalid rates are dropped.
 
-Quality is deggo's published Quality v4. We don't store the raw benchmark tables. Matching a score to a model is deliberate, not fuzzy: exact id, separator-insensitive identifier (`qwen3.7-plus` = `qwen3-7-plus`), then a unique suffix — ambiguous matches stay unrated instead of attaching a wrong score, and `config/deggo_slug_map.json` pins the known slug mismatches. Each score records how it matched; the detail view shows the slug and method.
+Quality is deggo's published Quality {{DEGGO_QUALITY_VERSION}} (read from the feed's `scoring.qualityVersion` at build time). We don't store the raw benchmark tables and don't synthesize scores from sub-scores. Matching a score to a model is deliberate, not fuzzy: exact id, separator-insensitive identifier (`qwen3.7-plus` = `qwen3-7-plus`), then a unique suffix — ambiguous matches stay unrated instead of attaching a wrong score, and `config/deggo_slug_map.json` pins the known slug mismatches. Each score records how it matched; the detail view shows the slug and method.
 
-EUR Value is our heuristic calculation: we take the cheapest EU offer *as a whole* — the offer with minimal `(in+out)/2` in EUR, input and output taken together from that same offer — and apply the affordability curve above (heuristic, not an econometric model).
+Inside the detail view only, deggo's card-only cross-checks (CursorBench by Cursor, DeepSWE by Datacurve, Epoch ECI by Epoch AI under CC BY 4.0) are shown as reference values with source links. They let you sanity-check the synthesized Quality against single benchmarks and never enter rankings, EUR Value or the Pareto chart — see [Credits](credits.html) for attribution.
+
+EUR Value is our heuristic calculation: we take the cheapest EU offer *as a whole* — the offer with minimal `(in+out)/2` in EUR, input and output taken together from that same offer — and apply the affordability curve above (heuristic, not an econometric model). We deliberately do not use deggo's own Value or per-task cost here: those are priced from deggo's reference (non-EU) rates and missing for many rated models, which would rank European offers by non-European prices and leave rated models without a Value.
 
 The **OpenRouter** card in the detail view is a non-EU reference for comparison only — never used for rankings or costs.
 
@@ -65,4 +78,4 @@ All sovereignty facts are resolved once at generation time (`unify.js: resolveOf
 
 ## Limits
 
-Prices exclude VAT and are converted with the periodic ECB reference rate shown in the header (timestamp, typically twice daily — may lag live catalogs). Caching estimates depend on your prompts, assumptions (share/reuses), and the provider's TTL — only published positive rates reduce the estimate, unknown never means free, and formulas are documented above. Quality (deggo Quality v4) is a synthesized third-party benchmark and EUR Value is EuroInference's heuristic (Quality × affordabilityEU, `affordability=1/(1+log10(1+blended·8)·0.45)` over the cheapest EU blended `(input+output)/2`); neither is an official rating. Sovereignty badges summarize self-published provider policies and API signals (sources in `config/sovereignty.json`); omitted = unknown, not a certification — verify the provider's DPA and binding terms. The OpenRouter card is a non-EU reference for price comparison only, excluded from all rankings and calculations. Generic model facts are enriched when matched from [models.dev](https://models.dev) (MIT). Always check the provider's own pricing page, limits, privacy, and terms before buying. Data is provided on an 'as is' basis without warranties beyond mandatory statutory limits.
+Prices exclude VAT and are converted with the periodic ECB reference rate shown in the header (timestamp, typically twice daily — may lag live catalogs). Caching estimates depend on your prompts, assumptions (share/reuses), and the provider's TTL — only published positive rates reduce the estimate, unknown never means free, and formulas are documented above. Quality (deggo Quality {{DEGGO_QUALITY_VERSION}}) is a synthesized third-party benchmark and EUR Value is EuroInference's heuristic (Quality × affordabilityEU, `affordability=1/(1+log10(1+blended·8)·0.45)` over the cheapest EU blended `(input+output)/2`); neither is an official rating. Sovereignty badges summarize self-published provider policies and API signals (sources in `config/sovereignty.json`); omitted = unknown, not a certification — verify the provider's DPA and binding terms. The OpenRouter card is a non-EU reference for price comparison only, excluded from all rankings and calculations. Generic model facts are enriched when matched from [models.dev](https://models.dev) (MIT). Always check the provider's own pricing page, limits, privacy, and terms before buying. Data is provided on an 'as is' basis without warranties beyond mandatory statutory limits.

@@ -87,7 +87,15 @@ Update these files instead of hardcoding provider-specific aliases in executable
 - Never fabricate cache rates. `scripts/update_data.js` drops invalid/non-positive cache values during generation; zero means "not offered" (EURouter sentinel), never free.
 - The blended formula `p_eff = base·(1−s) + (s/R)·[w + (R−1)·r]` lives as constants in `app.js` (`CACHE_FORMULA_TEXT`, `CACHE_FORMULA_RULES`) and must stay mirrored in `METHODOLOGY.md`; regenerate `methodology.html` via `node scripts/build_methodology.js` after any change.
 - Workload cost is computed per offer (input, output and cache rates of one provider together), never mixed across offers.
-- Defaults: caching math on, Agentic preset s=80%, reuse R=8. Calibration evidence is documented in METHODOLOGY.md.
+- Defaults: caching math on, Agentic preset s=80%, reuse R=8. Additional Coding Agent preset s=93%, R=16, 50k/500 tokens (2026 coding traces; write share ≈ s/R) — never the baked default, so `isDefaultBakedView()` stays Agentic. Calibration evidence is documented in METHODOLOGY.md.
+
+## Scoring, Pareto & Docs Standards
+
+- **EUR Value stays ours, EU-priced:** `Quality × affordabilityEU` over the cheapest EU offer's `(in+out)/2`, baked in `scripts/update_data.js`. Never use deggo's `priceValue`/`costPerTask` for rankings — they price from non-EU reference rates and are missing for many rated models. `scripts/check_invariants.js` fails if either field is baked into `data.js`.
+- **Deggo version is data, not copy:** read `scoring.qualityVersion` into `DEGGO_META` at generation (`app.js: deggoQualityLabel()`); never hardcode `Quality vN` in UI/docs text — `METHODOLOGY.md`/`CREDITS.md` use the `{{DEGGO_QUALITY_VERSION}}` token replaced by their builders from committed `data.js`.
+- **Deggo-only naming, card-only exception:** UI/docs say "deggo Quality" generically; only the modal's verbatim cross-check block names Cursor / Datacurve / Epoch AI (CC BY 4.0), with source links from the deggo payload. Cross-checks never enter rankings, EUR Value or the Pareto chart.
+- **Pareto placement:** above the table, directly below the filter panel (collapsible, default open) — with hundreds of paginated rows a below-table chart is unreachable. Vanilla SVG, theme variables only, `data-theme-step`, `Pareto frontier` heading with ELI5 `<abbr>` tooltip, All EU offers / EU-Sovereign only toggle, median sweet-spot box, single solid frontier line, no table frontier badges, no duplicated filter bar (the chart follows the main filters in place). Label cap: frontier always, non-frontier capped when >40 points (hover/focus names every dot).
+- **Audience-first docs:** plain-English explanation before formulas in `METHODOLOGY.md`; keep the best-effort "as is" disclaimer (README/METHODOLOGY/footer) in sync when it changes.
 
 ## Theme & Styling Policy
 
